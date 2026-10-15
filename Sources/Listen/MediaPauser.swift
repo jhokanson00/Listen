@@ -5,27 +5,29 @@ import ListenKit
 /// Pauses whatever is playing (Spotify in a browser, Music, a YouTube tab…) while you
 /// dictate and resumes it afterwards, by pressing the keyboard's Play/Pause media key.
 ///
-/// That key toggles, and macOS doesn't tell other apps what's playing, so Listen only
-/// presses it when a media app (MediaApps) is producing sound right now. If pressing it
-/// makes a media app start producing sound, it started something instead of pausing it,
-/// so Listen presses it again straight away to undo that. Needs Accessibility, like pasting.
+/// That key toggles, so it must only be pressed when something is really playing. macOS
+/// doesn't tell other apps that, and a paused player can keep its audio channel open, so
+/// Listen checks two things first: a media app (MediaApps) is producing sound, and it's
+/// actually audible (Loudness). If the key still starts something, Listen presses it
+/// again straight away. Needs Accessibility, like pasting.
 @MainActor
 final class MediaPauser {
     private var paused = false
-    private var check: Task<Void, Never>?
+    private var work: Task<Void, Never>?
 
     /// Call when recording starts.
     func pause() {
-        guard Settings.pauseMedia, !paused, Paster.allowed else { return }
+        guard Settings.pauseMedia, work == nil, !paused, Paster.allowed else { return }
         let before = Self.mediaPlaying()
         guard !before.isEmpty else { return }
-        Self.pressPlayPause()
-        paused = true
-        check = Task {
+        work = Task {
+            guard await Loudness.audible(Array(before.values)), !Task.isCancelled else { return }
+            Self.pressPlayPause()
+            paused = true
             for _ in 0..<4 {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
-                if !Self.mediaPlaying().subtracting(before).isEmpty {
+                if !Set(Self.mediaPlaying().keys).subtracting(before.keys).isEmpty {
                     Self.pressPlayPause()  // Started something: undo, and don't resume later.
                     paused = false
                     return
@@ -36,8 +38,8 @@ final class MediaPauser {
 
     /// Call when the dictation is pasted or cancelled.
     func resume() {
-        check?.cancel()
-        check = nil
+        work?.cancel()
+        work = nil
         guard paused else { return }
         paused = false
         Self.pressPlayPause()
@@ -45,28 +47,28 @@ final class MediaPauser {
 
     // MARK: macOS
 
-    /// Process IDs of media apps sending sound to an output right now. Uses Core Audio's
-    /// per-process list (macOS 14.2+), which says whether each process is playing but
-    /// carries none of the audio.
-    nonisolated static func mediaPlaying() -> Set<pid_t> {
+    /// Media apps sending sound to an output right now, as process ID → Core Audio
+    /// process object. Uses Core Audio's per-process list (macOS 14.2+), which says whether
+    /// each process is playing but carries none of the audio.
+    nonisolated static func mediaPlaying() -> [pid_t: AudioObjectID] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr,
-              size > 0 else { return [] }
+              size > 0 else { return [:] }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects) == noErr
-        else { return [] }
+        else { return [:] }
 
-        var playing = Set<pid_t>()
+        var playing: [pid_t: AudioObjectID] = [:]
         for object in objects {
             var running: UInt32 = 0
             var pid: pid_t = 0
             guard read(object, kAudioProcessPropertyIsRunningOutput, &running), running != 0,
                   MediaApps.isMedia(bundleID: bundleID(of: object)),
                   read(object, kAudioProcessPropertyPID, &pid) else { continue }
-            playing.insert(pid)
+            playing[pid] = object
         }
         return playing
     }

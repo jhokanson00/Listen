@@ -24,6 +24,8 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Listen hears you only while you hold its shortcut, and turns your speech into text on this Mac.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>To pause music only when you can actually hear it, Listen checks how loud media apps are for a split second when you start talking. It keeps and sends nothing.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
