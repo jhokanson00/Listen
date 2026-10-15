@@ -93,6 +93,33 @@ import Testing
         #expect(Output.attach(selection: "```a```", to: "Fix.").contains("~~~~\n```a```\n~~~~"))
     }
 
+    @Test func convertsSpokenCode() {
+        #expect(Output.spokenCode("In auth dot Swift, the function") == "In auth.swift, the function")
+        #expect(Output.spokenCode("Rename user underscore ID to account underscore ID") == "Rename user_ID to account_ID")
+        #expect(Output.spokenCode("Open local host colon 3000 slash settings.") == "Open localhost:3000/settings.")
+        #expect(Output.spokenCode("I'll dot the i's and cross the t's") == "I'll dot the i's and cross the t's")
+    }
+
+    @Test func convertsSpokenQuotes() {
+        #expect(Output.spokenPunctuation("Sarah said, quote, we can ship Friday, end quote, so let's plan.")
+            == "Sarah said, “we can ship Friday”, so let's plan.")
+        #expect(Output.spokenPunctuation("That's a quote from the report.") == "That's a quote from the report.")
+    }
+
+    @Test func numbersIgnoreFormatting() {
+        #expect(Output.tidy("The meeting is at 3:30 on March 5th, 2027.", transcript: "The meeting is at 330 on March 5th, 2027.") != nil)
+        #expect(Output.tidy("Growth was 12.5% from 1,200,000 to 15 million.", transcript: "Growth was 12.5% from 1200000 to 15 million.") != nil)
+        #expect(Output.tidy("The meeting is at 3:30 on March 5th.", transcript: "The meeting is at 330 on March 6th.") == nil)
+    }
+
+    @Test func dropsParaphrasedAndInventedBullets() {
+        let said = "I need you to build a settings page with a toggle for notifications and keep it looking like the rest of the app."
+        let reply = "Build a settings page with a toggle for notifications and keep it looking like the rest of the app.\n- Keep the app's appearance consistent."
+        #expect(Output.tidy(reply, transcript: said)?.contains("- ") == false)
+        let email = "Email Siobhan and Nguyen about the Kubernetes migration."
+        #expect(Output.tidy(email + "\n- Include the migration details.", transcript: email) == email)
+    }
+
     @Test func spacesAfterPreviousText() {
         #expect(Output.spaced("Next one.", after: ".") == " Next one.")
         #expect(Output.spaced("Next one.", after: "d") == " Next one.")

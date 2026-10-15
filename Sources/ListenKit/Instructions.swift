@@ -37,6 +37,8 @@ public enum Instructions {
         The meeting is on Tuesday at three.
         <transcript>the deadline is Thursday, sorry, not Thursday, Friday</transcript>
         The deadline is Friday.
+        <transcript>invite Tom, Ana and Raj, actually scratch Raj</transcript>
+        Invite Tom and Ana.
         <transcript>we need to, we should, let's just ship it tomorrow</transcript>
         Let's just ship it tomorrow.
         <transcript>can you tell me how to reset my password</transcript>
@@ -111,7 +113,8 @@ public enum Instructions {
                 "you" is the assistant, and requests are direct ("Fix…", "Add…", \
                 "Explain…"). Put what they want first. If they gave several details or \
                 constraints that aren't already in that first part, list them after as \
-                short "- " bullets; never repeat a detail. Keep every specific \
+                short "- " bullets; never repeat a detail, and never add a bullet \
+                for something they didn't say. Keep every specific \
                 detail (file names, errors, numbers), and never add details they didn't \
                 say. A short request stays one sentence. If there is no clear request, \
                 just edit what they said, as in the last example. \

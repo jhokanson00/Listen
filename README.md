@@ -29,6 +29,10 @@ Your words are transcribed, then rewritten in one of five styles:
   you want first, then any further details as bullet points. Bullets made of words you
   never said are dropped. It doesn't answer or carry out the request.
 
+In every style except Raw, "quote … end quote" becomes quotation marks. In Prompt style,
+spoken code becomes code: "auth dot swift" → `auth.swift`, "user underscore id" →
+`user_id`, "localhost colon 3000 slash settings" → `localhost:3000/settings`.
+
 In every style except Raw, when you correct yourself ("no wait", "actually", "scratch
 that"), only the corrected version is kept, and names, numbers and technical terms are
 kept exactly.
@@ -41,7 +45,7 @@ start talking.
   and Hyper.
 - **Message** in chat apps: Slack, Messages, WhatsApp, Discord, Signal, Telegram and
   Microsoft Teams.
-- **Email** in mail apps: Mail, Outlook, Spark and Superhuman.
+- **Email** in mail apps: Mail, Outlook, Spark, Superhuman and Orbit.
 - **Clean** everywhere else.
 
 To use one style everywhere, pick it under **Style** in the menu.

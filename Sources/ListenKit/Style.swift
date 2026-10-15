@@ -70,5 +70,6 @@ public enum Style: String, CaseIterable, Codable, Sendable {
         "com.microsoft.outlook",
         "com.readdle.smartemail",
         "com.superhuman",
+        "com.dearnode.orbit",
     ]
 }

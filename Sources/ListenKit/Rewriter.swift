@@ -40,7 +40,9 @@ public enum Rewriter {
 
     /// The text to paste. A styled rewrite that changes what you meant is retried as
     /// Clean, and if that fails too the transcript is used: you never lose what you said.
-    public static func rewrite(_ transcript: String, style: Style, vocabulary: [String]) async -> Rewrite {
+    public static func rewrite(_ heard: String, style: Style, vocabulary: [String]) async -> Rewrite {
+        var transcript = style == .raw ? heard : Output.spokenPunctuation(heard)
+        if style == .prompt { transcript = Output.spokenCode(transcript) }
         var text = Output.basic(transcript, keepFillers: style == .raw)
         var attempts: [Attempt] = []
         var skipped: String?

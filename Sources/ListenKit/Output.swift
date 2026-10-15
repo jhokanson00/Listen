@@ -71,26 +71,29 @@ public enum Output {
     /// Removes bullet points made mostly of words that were never said. The small model
     /// sometimes echoes its own instructions ("- No filler words") as requirements.
     static func dropInventedBullets(_ text: String, transcript: String) -> String {
-        let spoken = Set(words(transcript))
+        let spoken = Set(contentWords(transcript))
         func isBullet(_ line: String) -> Bool {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             return trimmed.hasPrefix("- ") || trimmed.hasPrefix("• ") || trimmed.hasPrefix("* ")
         }
         let all = text.components(separatedBy: "\n")
         // Bullets that only repeat what the opening sentences already say add nothing.
-        let body = Set(words(all.filter { !isBullet($0) }.joined(separator: " ")))
+        let body = Set(contentWords(all.filter { !isBullet($0) }.joined(separator: " ")))
         let lines = all.filter { line in
             guard isBullet(line) else { return true }
-            let said = words(line)
-            guard !said.isEmpty, !said.allSatisfy(body.contains) else { return false }
-            return Double(said.filter(spoken.contains).count) / Double(said.count) >= 0.5
+            let said = contentWords(line)
+            guard !said.isEmpty else { return false }
+            // Mostly a repeat of the opening sentences, or mostly words never spoken.
+            let repeated = Double(said.filter(body.contains).count) / Double(said.count)
+            let grounded = Double(said.filter(spoken.contains).count) / Double(said.count)
+            return repeated < 0.5 && grounded >= 0.67
         }
         return lines.map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static let correctionCues = ["no wait", "sorry", "i mean", "actually no", "actually, no",
+    public static let correctionCues = ["no wait", "sorry", "i mean", "actually no", "actually, no",
                                  "scratch that", "correction", "make that", "or maybe", "no, ",
                                  "not that"]
 
@@ -98,6 +101,8 @@ public enum Output {
         "um", "uh", "umm", "uhh", "hmm", "like", "know", "mean", "well", "basically",
         "literally", "actually", "really", "just", "okay", "kind", "sort", "yeah", "right",
         "wait", "sorry", "scratch", "that", "the", "and", "you", "this", "with", "for",
+        // Generic verbs a rewrite adds to phrase a request ("make it fast", "add …").
+        "make", "add", "use", "keep", "include", "ensure", "should", "need", "want", "please",
     ].reduce(into: Set<String>()) { $0.insert(stem($1)) }
 
     /// Stems of the words that carry meaning: what was said minus fillers.
@@ -112,11 +117,13 @@ public enum Output {
         return tokens.filter { ["not", "no", "never", "nothing", "nobody", "nowhere", "neither", "nor", "cannot"].contains($0) || $0.hasSuffix("n't") }.count
     }
 
-    /// Numbers written as digits ("3", "10", "4.5").
-    private static func numbers(_ text: String) -> [String] {
-        text.split(whereSeparator: { !$0.isNumber && $0 != "." })
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
-            .filter { !$0.isEmpty && $0.allSatisfy { $0.isNumber || $0 == "." } }
+    /// Numbers written as digits, compared by their digits alone so formatting the model
+    /// adds doesn't count as a change ("330" and "3:30", "1200000" and "1,200,000").
+    public static func numbers(_ text: String) -> [String] {
+        let pattern = try! NSRegularExpression(pattern: "\\d+(?:[.,:]\\d+)*")
+        return pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+            Range($0.range, in: text).map { text[$0].filter(\.isNumber) }
+        }
     }
 
     /// Lowercased stems of words of three or more letters, for comparing what was said and
@@ -158,6 +165,46 @@ public enum Output {
                 withTemplate: NSRegularExpression.escapedTemplate(for: term))
         }
         return text
+    }
+
+    /// Turns spoken punctuation into the real thing: "quote … end quote" becomes quotation
+    /// marks in every style. Exact substitutions, so the model can't get them wrong.
+    public static func spokenPunctuation(_ text: String) -> String {
+        replacing(#"(?i)\b(?:open )?quote[,:]? (.+?)[,.]? (?:end quote|close quote|unquote)\b"#, in: text, with: "“$1”")
+    }
+
+    /// For prompts: spoken code syntax becomes code. "auth dot swift" → auth.swift,
+    /// "user underscore id" → user_id, "localhost colon 3000 slash settings" →
+    /// localhost:3000/settings.
+    public static func spokenCode(_ text: String) -> String {
+        var text = replacing(#"(?i)\blocal host\b"#, in: text, with: "localhost")
+        let extensions = "swift|js|ts|tsx|jsx|py|rb|go|rs|java|kt|c|h|m|cpp|cs|php|json|ya?ml|toml|md|txt|html|css|scss|sh|zsh|sql|xml|plist|env|lock|csv|com|io|dev|org|net|app|ai"
+        text = replacing(#"(?i)(\w) dot ("# + extensions + #")\b"#, in: text, with: "$1.$2", lowercasingGroup: 2)
+        for _ in 0..<4 {  // Chains: a underscore b underscore c.
+            text = replacing(#"(?i)(\w) underscore (\w)"#, in: text, with: "$1_$2")
+        }
+        text = replacing(#"(?i)(\w) colon (\d+)"#, in: text, with: "$1:$2")
+        text = replacing(#"(?i)(\w|:\d+) slash (\w)"#, in: text, with: "$1/$2")
+        return text
+    }
+
+    private static func replacing(_ pattern: String, in text: String, with template: String,
+                                  lowercasingGroup group: Int? = nil) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        guard let group else {
+            return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
+                                                  withTemplate: template)
+        }
+        var result = text
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let whole = Range(match.range, in: text) else { continue }
+            var replacement = regex.replacementString(for: match, in: text, offset: 0, template: template)
+            if let lower = Range(match.range(at: group), in: text) {
+                replacement = replacement.replacingOccurrences(of: String(text[lower]), with: text[lower].lowercased())
+            }
+            result.replaceSubrange(whole, with: replacement)
+        }
+        return result
     }
 
     /// Adds a space in front of dictated text when it would otherwise run into the text

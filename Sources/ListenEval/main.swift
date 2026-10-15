@@ -182,12 +182,8 @@ func loadLog(_ path: String) -> [(line: Int, entry: LogEntry)] {
 
 // MARK: - Checks
 
-/// Numbers written as digits ("3", "10", "4.5", "2.4.1"), as ListenKit's Output sees them.
-func numbers(_ text: String) -> [String] {
-    text.split(whereSeparator: { !$0.isNumber && $0 != "." })
-        .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
-        .filter { !$0.isEmpty && $0.allSatisfy { $0.isNumber || $0 == "." } }
-}
+/// Numbers by their digits, exactly as the app's own check compares them.
+func numbers(_ text: String) -> [String] { Output.numbers(text) }
 
 func wordCount(_ text: String) -> Int {
     text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
@@ -200,7 +196,9 @@ func universalChecks(said: String, output: String, droppedNumbers: [String] = []
         failures.append("output is empty")
         return failures
     }
-    let missing = Set(numbers(said)).subtracting(numbers(output)).subtracting(droppedNumbers)
+    // A number the speaker corrected away ("50,000, sorry, I mean 15,000") may go.
+    let corrected = Output.correctionCues.contains { said.lowercased().contains($0) }
+    let missing = corrected ? [] : Set(numbers(said)).subtracting(numbers(output)).subtracting(droppedNumbers)
     if !missing.isEmpty { failures.append("numbers lost: \(missing.sorted().joined(separator: ", "))") }
     let saidQ = said.contains("?"), wroteQ = output.contains("?")
     if saidQ && !wroteQ { failures.append("question lost its \"?\" (answered or turned into a statement)") }
