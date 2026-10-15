@@ -65,10 +65,14 @@ final class VocabularyWindow {
 
     func show() {
         if window == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: VocabularyView()))
+            let hosting = NSHostingController(rootView: VocabularyView(close: { [weak self] in self?.window?.close() }))
+            // Size the window ourselves: the text box would otherwise ask for unlimited height.
+            hosting.sizingOptions = []
+            let window = NSWindow(contentViewController: hosting)
             window.title = "Vocabulary"
             window.styleMask = [.titled, .closable, .resizable]
-            window.setContentSize(NSSize(width: 420, height: 360))
+            window.setContentSize(NSSize(width: 460, height: 540))
+            window.contentMinSize = NSSize(width: 380, height: 420)
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window
@@ -79,21 +83,68 @@ final class VocabularyWindow {
 }
 
 private struct VocabularyView: View {
+    let close: () -> Void
     @State private var text = Settings.vocabularyText
 
+    private var count: Int { Vocabulary.parse(text).count }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Names, product names, jargon and code terms, one per line. Listen listens for them and spells them exactly like this.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            TextEditor(text: $text)
-                .font(.system(.body, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(.background.secondary, in: .rect(cornerRadius: 8))
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Words Listen should get right")
+                    .font(.headline)
+                Text("Add names, products, jargon and code terms that Listen mishears or misspells.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Label("One per line, spelled exactly how you want it written.", systemImage: "1.circle")
+                Label("Listen expects these words when you speak, then fixes their spelling and capitals: swiftui becomes SwiftUI.", systemImage: "2.circle")
+                Label("Changes save as you type and apply to your next dictation.", systemImage: "3.circle")
+            }
+            .font(.callout)
+            .labelStyle(InstructionLabelStyle())
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $text)
+                    .font(.system(.body, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .accessibilityLabel("Vocabulary, one word or phrase per line")
+                if text.isEmpty {
+                    Text("For example:\nSiobhan\nKubernetes\nCoachTide\nuseEffect\nauth.swift")
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.background.secondary, in: .rect(cornerRadius: 8))
+
+            HStack {
+                Text(count == 1 ? "1 word" : "\(count) words")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Done", action: close)
+                    .keyboardShortcut(.defaultAction)
+            }
         }
-        .padding(16)
+        .padding(20)
+        .frame(minWidth: 380, minHeight: 420)
         .onChange(of: text) { _, new in Settings.vocabularyText = new }
+    }
+}
+
+/// An instruction with its step number to the left, top-aligned for wrapped lines.
+private struct InstructionLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            configuration.icon.foregroundStyle(.secondary)
+            configuration.title.fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
