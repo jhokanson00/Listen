@@ -20,8 +20,11 @@ let usage = """
       --verbose           Print every model attempt
       --help              Show this help
 
-    Exit status: 0 all passed (fallbacks allowed), 1 a case failed, 2 the model is unavailable,
-    3 bad arguments or input.
+    A case is REPAIRED when the model's rewrite only left something out and Listen put the
+    dropped sentences back from the transcript; check those for meaning.
+
+    Exit status: 0 all passed (repairs and fallbacks allowed), 1 a case failed, 2 the model is
+    unavailable, 3 bad arguments or input.
     """
 
 // MARK: - Arguments
@@ -241,6 +244,11 @@ func source(of rewrite: Rewrite, style: Style) -> Source {
     return accepted.style == style ? .model : .cleanRetry
 }
 
+/// Whether what was pasted needed dropped sentences put back from the transcript.
+func wasRepaired(_ rewrite: Rewrite) -> Bool {
+    rewrite.attempts.contains { $0.accepted && $0.repaired }
+}
+
 func oneLine(_ text: String) -> String {
     text.replacingOccurrences(of: "\n", with: " ⏎ ")
 }
@@ -248,10 +256,11 @@ func oneLine(_ text: String) -> String {
 func printAttempts(_ rewrite: Rewrite) {
     if let skipped = rewrite.skipped { print("    model skipped: \(skipped)") }
     for (i, attempt) in rewrite.attempts.enumerated() {
-        let verdict = attempt.accepted ? "accepted" : "rejected"
+        let verdict = attempt.repaired ? "repaired" : attempt.accepted ? "accepted" : "rejected"
+        let reasons = attempt.rejections.isEmpty ? "" : " (\(attempt.rejections.map(\.rawValue).joined(separator: ", ")))"
         let timing = String(format: "%.1fs", attempt.seconds)
         let body = attempt.reply.map { oneLine($0) } ?? "error: \(attempt.error ?? "unknown")"
-        print("    attempt \(i + 1) [\(attempt.style.rawValue)] \(verdict) \(timing): \(body)")
+        print("    attempt \(i + 1) [\(attempt.style.rawValue)] \(verdict)\(reasons) \(timing): \(body)")
     }
 }
 
@@ -260,9 +269,10 @@ func pad(_ text: String, _ width: Int) -> String {
 }
 
 struct Tally {
-    var pass = 0, fail = 0, fallbackOnly = 0, fallback = 0, cleanRetry = 0, skipped = 0, changed = 0
-    var total: Int { pass + fail + fallbackOnly }
+    var pass = 0, repaired = 0, fail = 0, fallbackOnly = 0, fallback = 0, cleanRetry = 0, skipped = 0, changed = 0
+    var total: Int { pass + repaired + fail + fallbackOnly }
     var failedIDs: [String] = []
+    var repairedIDs: [String] = []
     var fallbackIDs: [String] = []
 }
 
@@ -280,6 +290,7 @@ func record(id: String, status: String, src: Source) {
     switch status {
     case "FAIL": tally.fail += 1; tally.failedIDs.append(id)
     case "FALLBACK": tally.fallbackOnly += 1
+    case "REPAIRED": tally.repaired += 1; tally.repairedIDs.append(id)
     default: tally.pass += 1
     }
     // A fallback is counted (and listed) whether or not the case also failed.
@@ -288,9 +299,10 @@ func record(id: String, status: String, src: Source) {
     if src == .skipped { tally.skipped += 1 }
 }
 
-func status(failures: [String], src: Source) -> String {
+func status(failures: [String], src: Source, repaired: Bool) -> String {
     if !failures.isEmpty { return "FAIL" }
-    return src == .fallback ? "FALLBACK" : "PASS"
+    if src == .fallback { return "FALLBACK" }
+    return repaired ? "REPAIRED" : "PASS"
 }
 
 if let logPath = options.log {
@@ -307,20 +319,21 @@ if let logPath = options.log {
         let seconds = Date().timeIntervalSince(start)
         let src = source(of: rewrite, style: style)
         let failures = universalChecks(said: entry.heard, output: rewrite.text)
-        let state = status(failures: failures, src: src)
+        let repaired = wasRepaired(rewrite)
+        let state = status(failures: failures, src: src, repaired: repaired)
         let changed = rewrite.text != entry.written
         if changed { tally.changed += 1 }
         record(id: id, status: state, src: src)
         let context = [entry.date, entry.app].compactMap { $0 }.joined(separator: ", ")
         print("\(pad(state, 8)) \(pad(id, 10)) [\(style.rawValue)] \(String(format: "%5.1fs", seconds))  "
               + "\(changed ? "CHANGED" : "same") (\(src.rawValue))\(context.isEmpty ? "" : "  \(context)")")
-        if changed || !failures.isEmpty || options.verbose {
+        if changed || !failures.isEmpty || repaired || options.verbose {
             print("    heard: \(oneLine(entry.heard))")
             print("    old:   \(oneLine(entry.written))")
             print("    new:   \(oneLine(rewrite.text))")
         }
         for failure in failures { print("    ✗ \(failure)") }
-        if options.verbose || src == .fallback { printAttempts(rewrite) }
+        if options.verbose || src == .fallback || repaired { printAttempts(rewrite) }
     }
 } else {
     var fixtures = loadFixtures(options.fixtures)
@@ -337,26 +350,29 @@ if let logPath = options.log {
         let failures = universalChecks(said: fixture.said, output: rewrite.text,
                                        droppedNumbers: fixture.droppedNumbers)
             + caseChecks(fixture, output: rewrite.text)
-        let state = status(failures: failures, src: src)
+        let repaired = wasRepaired(rewrite)
+        let state = status(failures: failures, src: src, repaired: repaired)
         record(id: fixture.id, status: state, src: src)
         let note = src == .model ? "" : " (\(src.rawValue))"
         print("\(pad(state, 8)) \(pad(fixture.id, 30)) [\(style.rawValue)] \(String(format: "%5.1fs", seconds))\(note)")
-        if !failures.isEmpty || src == .fallback || options.verbose {
+        if !failures.isEmpty || src == .fallback || repaired || options.verbose {
             print("    said:  \(oneLine(fixture.said))")
             print("    wrote: \(oneLine(rewrite.text))")
             if let notes = fixture.notes, !failures.isEmpty { print("    notes: \(notes)") }
         }
         for failure in failures { print("    ✗ \(failure)") }
-        if options.verbose || !failures.isEmpty || src == .fallback { printAttempts(rewrite) }
+        if options.verbose || !failures.isEmpty || src == .fallback || repaired { printAttempts(rewrite) }
     }
 }
 
 let elapsed = Date().timeIntervalSince(started)
-var summary = "\n\(tally.total) cases: \(tally.pass) passed, \(tally.fail) failed, \(tally.fallbackOnly) FALLBACK"
+var summary = "\n\(tally.total) cases: \(tally.pass) passed, \(tally.repaired) REPAIRED, \(tally.fail) failed, "
+    + "\(tally.fallbackOnly) FALLBACK"
 summary += "; \(tally.fallback) used the transcript, \(tally.cleanRetry) used a Clean retry, \(tally.skipped) skipped the model"
 if options.log != nil { summary += "; \(tally.changed) changed from the log" }
 summary += String(format: " (%.0fs)", elapsed)
 print(summary)
 if !tally.failedIDs.isEmpty { print("Failed: \(tally.failedIDs.joined(separator: ", "))") }
+if !tally.repairedIDs.isEmpty { print("Repaired: \(tally.repairedIDs.joined(separator: ", "))") }
 if !tally.fallbackIDs.isEmpty { print("Fell back: \(tally.fallbackIDs.joined(separator: ", "))") }
 exit(tally.fail > 0 ? 1 : 0)

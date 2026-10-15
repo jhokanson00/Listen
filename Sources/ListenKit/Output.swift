@@ -1,10 +1,66 @@
 import Foundation
 
 public enum Output {
+    /// Why a reply can't be used as it is.
+    public enum Rejection: String, Codable, Sendable, CaseIterable {
+        case empty, refusal
+        /// Far longer than what was said: an answer, not a rewrite.
+        case answered
+        /// A spoken question came back without its "?".
+        case questionLost
+        /// A "?" on a sentence the speaker didn't word as a question.
+        case questionAdded
+        /// Content copied from the instructions' worked examples.
+        case copiedExample
+        /// A name or greeting that was never said.
+        case inventedName
+        case numbersLost
+        /// Much shorter than what was said.
+        case tooShort
+        /// More negatives than were said: a flipped meaning.
+        case negativeAdded
+        /// Fewer negatives than were said, beyond what corrections and cut-off fragments
+        /// account for.
+        case negativeLost
+        /// "On, no, off" came back as "on".
+        case replacementLost
+        /// Much of what was said is missing.
+        case wordsLost
+        /// Much of what's written was never said: an answer, a translation.
+        case wordsInvented
+
+        /// Something said that the rewrite left out, which putting back the sentences it
+        /// dropped can fix. Everything else means the rewrite changed what was meant, and
+        /// is never repaired. A negative lost with a dropped sentence ("I don't know.")
+        /// comes back with it; one dropped from a sentence that was kept ("don't not
+        /// include" → "don't include") isn't in any missing sentence, so the repair can't
+        /// bring it back and the checks still reject it.
+        public var isMissingContent: Bool {
+            switch self {
+            case .questionLost, .numbersLost, .tooShort, .negativeLost, .wordsLost: return true
+            default: return false
+            }
+        }
+    }
+
+    /// A reply cleaned up for pasting, and every check it fails.
+    public struct Review: Sendable {
+        public let text: String
+        /// Empty when the text can be used as it is.
+        public let rejections: [Rejection]
+    }
+
     /// Cleans up what the model returned. Returns nil when the reply isn't usable as a
     /// rewrite (empty, a refusal, or the model talking about the transcript), so the
     /// caller can fall back to the transcript itself.
     public static func tidy(_ reply: String, transcript: String) -> String? {
+        let review = review(reply, transcript: transcript)
+        return review.rejections.isEmpty ? review.text : nil
+    }
+
+    /// `tidy`, with the reasons a reply can't be used. Every check runs, so a repair can
+    /// tell a rewrite that only left something out from one that also changed something.
+    public static func review(_ reply: String, transcript: String) -> Review {
         var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         text = text.replacingOccurrences(of: "<transcript>", with: "")
             .replacingOccurrences(of: "</transcript>", with: "")
@@ -29,35 +85,43 @@ public enum Output {
         }
 
         text = dropInventedBullets(text, transcript: transcript)
-        if text.isEmpty { return nil }
+        if text.isEmpty { return Review(text: text, rejections: [.empty]) }
+        var rejections: [Rejection] = []
+        func reject(_ rejection: Rejection) {
+            if !rejections.contains(rejection) { rejections.append(rejection) }
+        }
         let lower = text.lowercased()
         let refusals = ["i'm sorry", "i am sorry", "i can't", "i cannot", "as an ai",
                         "i apologize", "i'm unable", "i am unable"]
         let spokeThatWay = refusals.contains { transcript.lowercased().contains($0) }
-        if !spokeThatWay, refusals.contains(where: { lower.hasPrefix($0) }) { return nil }
+        if !spokeThatWay, refusals.contains(where: { lower.hasPrefix($0) }) { reject(.refusal) }
 
         // A rewrite should be roughly the size of what was said. Much longer means the
         // model answered the request instead of rewriting it.
         let spoken = wordCount(transcript), written = wordCount(text)
-        if spoken >= 3, written > spoken * 3 + 40 { return nil }
-        // A question that comes back without a question mark was answered, not edited;
-        // a question mark that wasn't spoken means a statement was turned into a question.
-        // An embedded question may become an indirect one: "I'm wondering, are we…?" →
-        // "I'm wondering if we…". A sentence worded as a question may get its "?" even
-        // though the speech engine ended it with a period.
-        if transcript.contains("?") != text.contains("?"), !isIndirectQuestion(text, from: transcript),
-           !(text.contains("?") && questionsAlign(text, with: transcript)) { return nil }
+        if spoken >= 3, written > spoken * 3 + 40 { reject(.answered) }
+        // A question that comes back without a question mark was answered or dropped, not
+        // edited; a question mark that wasn't spoken means a statement was turned into a
+        // question. An embedded question may become an indirect one: "I'm wondering, are
+        // we…?" → "I'm wondering if we…". A sentence worded as a question may get its "?"
+        // even though the speech engine ended it with a period.
+        if transcript.contains("?"), !text.contains("?"), !isIndirectQuestion(text, from: transcript) {
+            reject(.questionLost)
+        }
+        if text.contains("?"), !transcript.contains("?"), !questionsAlign(text, with: transcript) {
+            reject(.questionAdded)
+        }
         // Content copied from the instructions' examples instead of what was said.
-        if borrowedFromExamples(text, transcript: transcript).count >= 2 { return nil }
+        if borrowedFromExamples(text, transcript: transcript).count >= 2 { reject(.copiedExample) }
         // A name or greeting that was never said ("Hi Tom," from an example) is invented.
-        if !inventedNames(in: text, transcript: transcript).isEmpty { return nil }
+        if !inventedNames(in: text, transcript: transcript).isEmpty { reject(.inventedName) }
         // Every number that was said must survive, as often as it was said ("16, 16, 8, 8"
         // is four values), unless the speaker corrected one away ("fifty thousand, sorry,
         // sixty").
         let corrected = correctionCues.contains { transcript.lowercased().contains($0) }
-        if !corrected, !lostNumbers(transcript, in: text).isEmpty { return nil }
+        if !corrected, !lostNumbers(transcript, in: text).isEmpty { reject(.numbersLost) }
         // Much shorter means points were dropped, not just fillers.
-        if spoken >= 12, Double(written) < Double(spoken) * 0.4 { return nil }
+        if spoken >= 12, Double(written) < Double(spoken) * 0.4 { reject(.tooShort) }
         // A changed number of negatives flips the meaning ("don't not include" → "don't
         // include", "I said probably" → "I said no"), so one that was never said may not
         // appear. A negative may go only if it belonged to a correction phrase ("no wait",
@@ -66,10 +130,11 @@ public enum Output {
         // the active ones").
         let saidNegations = negations(transcript), keptNegations = negations(text)
         let mayDrop = saidNegations - negations(withoutCorrectionPhrases(transcript)) + abandonedNegations(transcript)
-        if keptNegations > saidNegations || saidNegations - keptNegations > mayDrop { return nil }
+        if keptNegations > saidNegations { reject(.negativeAdded) }
+        if saidNegations - keptNegations > mayDrop { reject(.negativeLost) }
         // Counting negatives can't tell which side of "on, no, off" was kept: the
         // replacement must be there.
-        if !keepsReplacements(text, transcript: transcript) { return nil }
+        if !keepsReplacements(text, transcript: transcript) { reject(.replacementLost) }
         // Most of what was said must still be there, and most of what's written must have
         // been said: catches dropped asides and sentences, softened swearing, and replies in
         // another language or answers instead of rewrites.
@@ -83,13 +148,248 @@ public enum Output {
         if said.count >= 4, !corrected {
             let keptWords = said.filter { word in wrote.contains(word) || joins.contains { $0.contains(word) } }
             let kept = Double(keptWords.count) / Double(said.count)
-            if kept < 0.7 { return nil }
+            if kept < 0.7 { reject(.wordsLost) }
         }
         if wrote.count >= 4 {
             let grounded = Double(wrote.filter { said.contains($0) || joinedStems.contains($0) }.count) / Double(wrote.count)
-            if grounded < 0.6 { return nil }
+            if grounded < 0.6 { reject(.wordsInvented) }
         }
-        return text
+        return Review(text: text, rejections: rejections)
+    }
+
+    // MARK: - Repair
+
+    /// A rewrite rejected only for leaving something out, with the sentences it dropped
+    /// put back from the transcript where they were said, lightly cleaned. The small model
+    /// often returns a clean rewrite that skips one sentence, most often the closing
+    /// question ("What do you think?"), and that beats pasting the raw transcript.
+    ///
+    /// nil, so the caller falls back, when anything else was wrong (a flipped negative,
+    /// a name or example that was never said, an answer, a translation); when a sentence
+    /// of the rewrite can't be traced to what was said, as an answer in place of the
+    /// question can't; when what's missing sits next to a correction, and so may have
+    /// been taken back on purpose; or when the result still fails any check.
+    public static func repair(_ review: Review, transcript: String) -> String? {
+        guard !review.rejections.isEmpty, review.rejections.allSatisfy(\.isMissingContent) else { return nil }
+        let said = pieces(of: transcript), written = pieces(of: review.text)
+        guard said.count > 1, !written.isEmpty else { return nil }
+        let (found, home, used) = align(said, written)
+        // A sentence said is missing when next to none of its word pairs were written
+        // (one in seven may match by chance, as "of the" does).
+        let missing = said.indices.map { found[$0] == 0 || found[$0] * 7 < said[$0].grams.count }
+        guard missing.contains(false) else { return nil }
+        // Every sentence written must come from a sentence that was kept, with at least
+        // half its word pairs said there. One that doesn't (an answer, an aside of the
+        // model's) means the rewrite isn't only missing something, and a sentence put back
+        // could repeat what it rephrased.
+        let keptWords = Set(said.indices.filter { !missing[$0] }.flatMap { said[$0].tokens })
+        for (index, piece) in written.enumerated() {
+            if piece.tokens.count < 2 {
+                // A line of one word: a greeting or sign-off word, or one that was said.
+                guard piece.tokens.allSatisfy({ keptWords.contains($0) || framingWords.contains($0) }) else { return nil }
+                continue
+            }
+            let fromKept = said.indices.filter { !missing[$0] }.reduce(0) { $0 + used[index][$1] }
+            guard fromKept * 2 >= piece.grams.count else { return nil }
+        }
+
+        // Put back every dropped sentence holding something written nowhere else: words
+        // that carry meaning, and the question, numbers or negatives the checks missed. All
+        // of them, not just what the failing check names, since a correction switches the
+        // word check off and a partial repair could then pass with sentences still gone.
+        let lostWords = Set(contentWords(transcript)).subtracting(contentWords(review.text))
+        let lostNumbers = Set(lostNumbers(transcript, in: review.text))
+        let has = Set(review.rejections)
+        func holdsWhatWasLost(_ piece: Piece) -> Bool {
+            let text = String(piece.text)
+            return has.contains(.questionLost) && piece.asks
+                || !lostNumbers.isDisjoint(with: numbers(text))
+                || has.contains(.negativeLost) && negations(text) > 0
+                || !lostWords.isDisjoint(with: contentWords(text))
+        }
+        // A sentence with a correction in it, or just before one ("Can we ship Friday?
+        // Actually no, scratch that."), may have been dropped on purpose.
+        func nearCorrection(_ index: Int) -> Bool {
+            said[index...min(index + 1, said.count - 1)].contains { piece in
+                correctionCues.contains { piece.text.lowercased().replacingOccurrences(of: "’", with: "'").contains($0) }
+            }
+        }
+        // A start the speaker cut off and abandoned ("I was going to say the.") stays out.
+        let cutOff: Set<String> = ["the", "a", "an", "my", "your", "our", "their", "its", "and", "or", "but", "because"]
+        var restore: [Int] = []
+        for index in said.indices where missing[index] && holdsWhatWasLost(said[index]) {
+            if let last = said[index].tokens.last, cutOff.contains(last) { continue }
+            if nearCorrection(index) { return nil }
+            restore.append(index)
+        }
+        guard !restore.isEmpty else { return nil }
+
+        // What was said after everything kept goes at the end. Anything else goes after the
+        // written sentence that holds the sentence said before it, or, for what was said
+        // first, before the one that holds the sentence said after it.
+        var insertions: [(at: String.Index, order: Int, text: String)] = []
+        let lastKept = said.indices.last { !missing[$0] } ?? 0
+        for index in restore {
+            var sentence = basic(String(said[index].text))
+            if let last = sentence.last, last.isLetter || last.isNumber { sentence += "." }
+            let previous = said.indices[..<index].last { !missing[$0] }
+            if let target = index > lastKept ? written.count - 1 : previous.flatMap({ home[$0] }) {
+                let (end, list) = endOfBlock(after: target, in: written)
+                var lead = list ? "\n\n" : " "
+                if !list, let last = review.text[..<end].last, last.isLetter || last.isNumber { lead = "." + lead }
+                insertions.append((end, index, lead + sentence))
+            } else if let next = said.indices[(index + 1)...].first(where: { !missing[$0] }), let target = home[next] {
+                let (start, list) = startOfBlock(before: target, in: written)
+                insertions.append((start, index, sentence + (list ? "\n\n" : " ")))
+            } else {
+                return nil
+            }
+        }
+        var repaired = ""
+        var position = review.text.startIndex
+        for insertion in insertions.sorted(by: { ($0.at, $0.order) < ($1.at, $1.order) }) {
+            repaired += review.text[position..<insertion.at] + insertion.text
+            position = insertion.at
+        }
+        repaired += review.text[position...]
+        let again = Output.review(repaired, transcript: transcript)
+        return again.rejections.isEmpty ? again.text : nil
+    }
+
+    /// A sentence (or line) of a text, where it is, and its words for lining up what was
+    /// said with what was written.
+    struct Piece {
+        let range: Range<String.Index>
+        let text: Substring
+        let tokens: [String]
+        /// Pairs of neighbouring words (or the only word): what must reappear for the
+        /// sentence to count as written.
+        let grams: [String]
+        var asks: Bool { text.trimmingCharacters(in: CharacterSet(charactersIn: "”’\"')]")).hasSuffix("?") }
+        /// A bullet or numbered item.
+        var isListItem: Bool {
+            text.range(of: #"^(?:[-•*]|\d+[.)])\s"#, options: .regularExpression) != nil
+        }
+    }
+
+    /// The sentences of a text: each ends at ".", "?" or "!" that ends a word (not "e.g."
+    /// or "M.Sc."), or at a line break. A list number ("1.") doesn't end one.
+    static func pieces(of text: String) -> [Piece] {
+        var ranges: [Range<String.Index>] = []
+        var start: String.Index?, tokenStart: String.Index?, end = text.startIndex
+        func close() {
+            if let first = start, first < end { ranges.append(first..<end) }
+            start = nil
+        }
+        var index = text.startIndex
+        while index <= text.endIndex {
+            let atEnd = index == text.endIndex
+            if atEnd || text[index].isWhitespace {
+                if let first = tokenStart {
+                    let token = text[first..<index]
+                    let listNumber = first == start && token.range(of: #"^\d+[.)]$"#, options: .regularExpression) != nil
+                    if !listNumber, endsSentence(String(token)) { close() }
+                }
+                tokenStart = nil
+                if atEnd || text[index].isNewline { close() }
+                if atEnd { break }
+            } else {
+                if start == nil { start = index }
+                if tokenStart == nil { tokenStart = index }
+                end = text.index(after: index)
+            }
+            index = text.index(after: index)
+        }
+        return ranges.map { range in
+            let tokens = alignmentTokens(text[range])
+            let grams = tokens.count < 2 ? tokens : zip(tokens, tokens.dropFirst()).map { "\($0) \($1)" }
+            return Piece(range: range, text: text[range], tokens: tokens, grams: grams)
+        }
+    }
+
+    /// The words of a sentence for lining it up with a rewrite: lowercased, contractions
+    /// spelled out, and without the fillers a rewrite drops ("um", "like", "you know").
+    static func alignmentTokens(_ text: Substring) -> [String] {
+        var lower = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        let expansions = [
+            (#"(?<=\d),(?=\d{3})"#, ""), (#"\b(?:you know|i mean|kind of|sort of)\b"#, " "),
+            (#"\bcan't\b"#, "can not"), (#"\bwon't\b"#, "will not"), (#"n't\b"#, " not"), (#"'m\b"#, " am"),
+            (#"'re\b"#, " are"), (#"'ve\b"#, " have"), (#"'ll\b"#, " will"), (#"'d\b"#, " would"),
+            (#"\b(it|that|there|here|what|he|she|who|where|how)'s\b"#, "$1 is"), (#"\blet's\b"#, "let us"),
+        ]
+        for (pattern, template) in expansions {
+            lower = lower.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        }
+        let fillers: Set<String> = ["um", "umm", "uh", "uhh", "erm", "er", "hmm", "ah", "oh", "like", "so", "just",
+                                    "actually", "really", "basically", "literally", "okay", "ok", "yeah", "well"]
+        return lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'")) }
+            .filter { !$0.isEmpty && !fillers.contains($0) }
+    }
+
+    /// Lines up the sentences said with the sentences written by their word pairs. Each
+    /// pair written is used up by one sentence said, the sentence with the most pairs
+    /// still to find going first, so "I don't know." can't claim the words of a written
+    /// "I don't know if we can…" that came from a longer sentence. For each sentence said:
+    /// how many of its pairs were found, and the written sentence holding most of them;
+    /// and for each written sentence, how many of its pairs each sentence said used.
+    private static func align(_ said: [Piece], _ written: [Piece]) -> (found: [Int], home: [Int?], used: [[Int]]) {
+        var left = written.map { piece in piece.grams.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 } }
+        var found = Array(repeating: 0, count: said.count)
+        var home = [Int?](repeating: nil, count: said.count)
+        var used = Array(repeating: Array(repeating: 0, count: said.count), count: written.count)
+        // How many of a sentence's pairs are still written somewhere, counting repeats.
+        func available(_ piece: Piece, in pool: [String: Int]) -> Int {
+            var pool = pool
+            return piece.grams.reduce(0) { total, gram in
+                guard let count = pool[gram], count > 0 else { return total }
+                pool[gram] = count - 1
+                return total + 1
+            }
+        }
+        var pending = Array(said.indices)
+        while !pending.isEmpty {
+            let pool = left.reduce(into: [String: Int]()) { $0.merge($1, uniquingKeysWith: +) }
+            let scored = pending.map { (index: $0, score: available(said[$0], in: pool)) }
+            // The most pairs to find first; then the shorter sentence, then the earlier.
+            guard let next = scored.min(by: { a, b in
+                (-a.score, said[a.index].grams.count, a.index) < (-b.score, said[b.index].grams.count, b.index)
+            })?.index else { break }
+            pending.removeAll { $0 == next }
+            // Take each pair from the written sentence sharing the most with this one.
+            let overlap = written.indices.map { j in
+                said[next].grams.reduce(into: (left[j], 0)) { state, gram in
+                    if let count = state.0[gram], count > 0 { state.0[gram] = count - 1; state.1 += 1 }
+                }.1
+            }
+            let order = written.indices.sorted { (-overlap[$0], $0) < (-overlap[$1], $1) }
+            for gram in said[next].grams {
+                guard let j = order.first(where: { (left[$0][gram] ?? 0) > 0 }) else { continue }
+                left[j][gram]! -= 1
+                used[j][next] += 1
+                found[next] += 1
+            }
+            if found[next] > 0 { home[next] = written.indices.max { (used[$0][next], -$0) < (used[$1][next], -$1) } }
+        }
+        return (found, home, used)
+    }
+
+    /// Where to put a sentence that follows a written one: right after it, or, after a
+    /// bullet or numbered item, after the whole list, as a paragraph of its own.
+    private static func endOfBlock(after index: Int, in pieces: [Piece]) -> (String.Index, list: Bool) {
+        guard pieces[index].isListItem else { return (pieces[index].range.upperBound, false) }
+        var last = index
+        while last + 1 < pieces.count, pieces[last + 1].isListItem { last += 1 }
+        return (pieces[last].range.upperBound, true)
+    }
+
+    /// Where to put a sentence that comes before a written one: right before it, or before
+    /// the whole list it is part of.
+    private static func startOfBlock(before index: Int, in pieces: [Piece]) -> (String.Index, list: Bool) {
+        guard pieces[index].isListItem else { return (pieces[index].range.lowerBound, false) }
+        var first = index
+        while first > 0, pieces[first - 1].isListItem { first -= 1 }
+        return (pieces[first].range.lowerBound, true)
     }
 
     /// Runs of two to four words said one after another, written as one ("swift UI" →
@@ -102,6 +402,13 @@ public enum Output {
         }
         return runs
     }
+
+    /// Greeting and sign-off words, which a rewrite may choose itself ("Best," for "thanks").
+    static let framingWords: Set<String> = [
+        "hi", "hello", "hey", "dear", "best", "thanks", "thank", "many", "cheers", "regards", "kind", "warm",
+        "warmly", "wishes", "sincerely", "yours", "truly", "love", "take", "care", "greetings", "morning",
+        "afternoon", "evening",
+    ]
 
     /// Capitalized words in the middle of a sentence, or on a greeting or sign-off line,
     /// that the speaker never said, other than "I": names the model made up.
@@ -116,9 +423,7 @@ public enum Output {
         // so its name must have been said even though the line starts a sentence. The
         // greeting and sign-off words themselves are the model's to choose.
         let nameLine = try! NSRegularExpression(pattern: #"^\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*)?,?$"#)
-        let framing: Set<String> = ["hi", "hello", "hey", "dear", "best", "thanks", "thank", "many", "cheers",
-                                    "regards", "kind", "warm", "warmly", "wishes", "sincerely", "yours", "truly",
-                                    "love", "take", "care", "greetings", "morning", "afternoon", "evening"]
+        let framing = framingWords
         // Words the model may open a sentence with that the speaker didn't say.
         let openers: Set<String> = ["the", "a", "an", "this", "that", "these", "those", "it", "it's", "its", "we",
                                     "we're", "we'll", "you", "you're", "they", "there", "there's", "here", "here's",
@@ -281,13 +586,13 @@ public enum Output {
         if be.contains(first) || first == "why" || first == "who" { return true }
         // "Do" and "have" also start instructions ("Do it now", "Do not change the API",
         // "Have a look", "Do the migration first"): a question only with a personal subject
-        // ("do you…", "have we…"), or a noun and then a verb ("do the tests pass", "have
-        // the builds finished"; not "have the team review it").
+        // ("do you…", "have we…"), or a subject and then its verb: "do the tests pass",
+        // "do all the tests pass", "do both builds fail", "do any of you know", "do Tom and
+        // Sarah know", "have the builds finished"; not "have the team review it" or "do the
+        // new tests".
         if ["do", "don't", "have", "haven't"].contains(first) {
             if personal.contains(next) { return true }
-            guard determiners.contains(next), lower.count > 3 else { return false }
-            let verb = lower[3]
-            if first.hasPrefix("have") { return isParticiple(verb) }
+            guard var index = subjectEnd(words) else { return false }
             let notVerbs: Set<String> = [
                 "first", "now", "again", "later", "today", "tonight", "tomorrow", "too", "also", "then", "there",
                 "here", "next", "last", "soon", "right", "instead", "anyway", "at", "in", "on", "for", "with",
@@ -295,7 +600,16 @@ public enum Output {
                 "and", "or", "but", "so", "if", "when", "while", "because", "once", "until", "as", "like", "the", "a",
                 "an", "it", "them", "this", "that", "thing", "things", "same", "rest", "way", "one", "ones", "part",
             ]
-            return !notVerbs.contains(verb) && !verb.hasSuffix("ly")
+            // A plural noun or "-ing" word after the first noun is still the subject ("the
+            // new tests", "the failing tests"); the verb is the first word that isn't.
+            while index < lower.count, index <= 5 {
+                let word = lower[index]
+                if notVerbs.contains(word) || word.hasSuffix("ly") { return false }
+                if first.hasPrefix("have"), isParticiple(word) { return true }
+                if !isPlural(word), !word.hasSuffix("ing") { return !first.hasPrefix("have") }
+                index += 1
+            }
+            return false
         }
         if auxiliaries.contains(first) { return subjects.contains(next) || second.first?.isUppercase == true }
         // "how'd" and other contractions not spelled out.
@@ -310,14 +624,86 @@ public enum Output {
         // does is…" or "How we do it…", and never after "when" or "where", which also start
         // a clause ("When the build is done, …").
         guard ["what", "which", "whose", "how"].contains(first), !subjects.contains(next), lower.count > 2 else { return false }
-        if be.contains(lower[2]) || auxiliaries.contains(lower[2]) { return true }
+        // A statement that opens with a clause ("What worries me is the latency", "What
+        // matters most is speed", "What happened is the build failed"): the word after
+        // "what" is a verb, with "-ed", or "-s" before a singular "is", or an object ("me")
+        // follows it. A question's is a noun or adjective: "What time is it", "Which
+        // tests are failing", "How big is the file".
+        func opensClause(verbAt index: Int) -> Bool {
+            if lower[1..<index].contains(where: ["me", "us", "them", "him"].contains) { return true }
+            if next.count >= 5, next.hasSuffix("ed"), !next.hasSuffix("eed") { return true }
+            let singular: Set<String> = ["is", "was", "isn't", "wasn't", "has", "hasn't", "does", "doesn't"]
+            return isPlural(next) && singular.contains(lower[index])
+        }
+        if be.contains(lower[2]) || auxiliaries.contains(lower[2]) { return !opensClause(verbAt: 2) }
         // The verb a little later, with its subject after it: "What kind of tests do we
         // need", "which of the files do you…".
         guard lower.count > 3 else { return false }
         for index in 3..<min(lower.count - 1, 5) where be.contains(lower[index]) || auxiliaries.contains(lower[index]) {
             return subjects.contains(lower[index + 1]) && !lower[1..<index].contains(where: personal.contains)
+                && !opensClause(verbAt: index)
         }
         return false
+    }
+
+    /// Where the subject of a "do" or "have" question ends: after a name or names ("Tom
+    /// and Sarah", or "Tom's" and its noun), or a determiner or quantifier and its noun
+    /// ("the tests", "all the tests", "both builds", "any of the builds", "any of you").
+    /// nil when no subject follows ("Do it now", "Have a look").
+    private static func subjectEnd(_ words: [String]) -> Int? {
+        let lower = words.map { $0.lowercased() }
+        guard lower.count > 2 else { return nil }
+        let determiners: Set<String> = ["the", "my", "your", "our", "their", "his", "her", "its", "these", "those"]
+        let quantifiers: Set<String> = ["any", "all", "both", "each", "either", "neither", "some", "most", "many",
+                                        "several", "few"]
+        var index = 1
+        if words[1].first?.isUppercase == true {
+            // Names, joined by "and" or "or"; a possessive takes the noun after it.
+            while index < words.count {
+                if words[index].first?.isUppercase == true {
+                    let possessive = lower[index].hasSuffix("'s")
+                    index += possessive ? 2 : 1
+                    if possessive { break }
+                } else if ["and", "or"].contains(lower[index]), index + 1 < words.count,
+                          words[index + 1].first?.isUppercase == true {
+                    index += 1
+                } else {
+                    break
+                }
+            }
+            return index
+        }
+        var quantified = false
+        if quantifiers.contains(lower[index]) {
+            quantified = true
+            index += 1
+            if index < lower.count, lower[index] == "of" { index += 1 }
+        }
+        guard index < lower.count else { return nil }
+        // "Do any of you…", "have all of them…": the pronoun is the subject.
+        if quantified, ["you", "us", "them"].contains(lower[index]) { return index + 1 }
+        // "These" and "those" may be the subject themselves: "Do these look right".
+        if !quantified, ["these", "those"].contains(lower[index]), index + 1 < lower.count, !isPlural(lower[index + 1]) {
+            return index + 1
+        }
+        if determiners.contains(lower[index]) {
+            index += 1
+        } else if !quantified {
+            return nil
+        }
+        // An adjective before the noun: "do your best work", "do the same thing again".
+        let adjectives: Set<String> = ["best", "same", "other", "new", "old", "latest", "whole", "own", "next", "last",
+                                       "first", "usual"]
+        let superlative = lower[index].count >= 6 && lower[index].hasSuffix("est")
+            && !["test", "quest"].contains(where: lower[index].hasSuffix)
+        if index + 1 < lower.count, adjectives.contains(lower[index]) || superlative { index += 1 }
+        return index + 1
+    }
+
+    /// A plural noun or a verb with "-s": "tests", "builds", "matters"; not "pass",
+    /// "status" or "this".
+    private static func isPlural(_ word: String) -> Bool {
+        word.count > 3 && word.hasSuffix("s") && !["ss", "us", "is"].contains(where: word.hasSuffix)
     }
 
     /// Whether a word is a past participle, as after "have" in a question ("have the tests
@@ -365,7 +751,7 @@ public enum Output {
 
     public static let correctionCues = ["no wait", "sorry", "i mean", "actually no", "actually, no",
                                  "scratch that", "correction", "make that", "or maybe", "no, ",
-                                 "not that"]
+                                 "not that", "never mind", "nevermind"]
 
     private static let fillers: Set<String> = [
         "um", "uh", "umm", "uhh", "hmm", "like", "know", "mean", "well", "basically",
@@ -409,43 +795,68 @@ public enum Output {
         #"\bnot that(?=\s*[,.;:!?])"#,
         // A bare "no" between pauses: "Tuesday, no, Wednesday".
         #"(?<=,\s)no(?=,)"#,
-        // A negative taken back by its own positive: "I don't, I mean, I do", "I can't, I
-        // mean I can", "it's not, actually, it is". Without the positive, "actually" is
-        // emphasis and the negative is meant: "I haven't, actually", "That's not, actually,
-        // what I meant".
-        #"\b(?<aux>do|does|did|is|are|was|were|has|have|had|could|would|should|must|need)n['’]t(?=,\s*(?:i mean|actually),?\s+(?:\w+\s+)?\k<aux>\b(?!['’]|\s+not\b))"#,
-        #"\bca(?:n['’]t|nnot)(?=,\s*(?:i mean|actually),?\s+(?:\w+\s+)?can\b(?!['’]|\s+not\b))"#,
-        #"\bwon['’]t(?=,\s*(?:i mean|actually),?\s+(?:\w+\s+)?will\b(?!['’]|\s+not\b))"#,
-        #"\b(?:not|never)(?=,\s*(?:i mean|actually),?\s+(?:\w+\s+)?(?:am|is|are|was|were|do|does|did|can|will|would|could|should|has|have|had)\b(?!['’]|\s+not\b))"#,
+        // A negative taken back by its own positive, said again with its subject: "I
+        // don't, I mean, I do", "I can't, I mean I can", "it's not, actually, it is",
+        // "it isn't, I mean, it's broken". Without the subject it isn't taken back: "I
+        // haven't, actually, have you?" asks back, "we don't, actually, do code reviews"
+        // and "that's not, I mean, what was agreed" go on with the negative. Without the
+        // positive, "actually" is emphasis and the negative is meant: "I haven't,
+        // actually", "That's not, actually, what I meant".
+        #"\b(?<aux>do|does|did|is|are|was|were|has|have|had|could|would|should|must|need)n['’]t(?=,\s*(?:i mean|actually),?\s+"#
+            + subject + #"\s+\k<aux>\b(?!['’]|\s+not\b))"#,
+        #"\b(?:is|has)n['’]t(?=,\s*(?:i mean|actually),?\s+(?:it|that|there|he|she)['’]s\b(?!\s+not\b))"#,
+        #"\baren['’]t(?=,\s*(?:i mean|actually),?\s+(?:you|we|they)['’]re\b(?!\s+not\b))"#,
+        #"\bhaven['’]t(?=,\s*(?:i mean|actually),?\s+(?:i|you|we|they)['’]ve\b(?!\s+not\b))"#,
+        #"\bca(?:n['’]t|nnot)(?=,\s*(?:i mean|actually),?\s+"# + subject + #"\s+can\b(?!['’]|\s+not\b))"#,
+        #"\bwon['’]t(?=,\s*(?:i mean|actually),?\s+"# + subject + #"\s+will\b(?!['’]|\s+not\b))"#,
+        #"\b(?:not|never)(?=,\s*(?:i mean|actually),?\s+(?:"# + subject
+            + #"\s+(?:am|is|are|was|were|do|does|did|can|will|would|could|should|has|have|had)\b|(?:it|that|there|he|she)['’]s\b|(?:you|we|they)['’]re\b|i['’]m\b)(?!['’]|\s+not\b))"#,
+        // A negative said again after "I mean" or "actually" is a restart, so only one of
+        // the two is meant: "I don't, I mean, I don't think so", "It's not, I mean, it
+        // isn't ready", "I can't, I mean, I won't be there".
+        #"\b(?:not|never|cannot|\w+n['’]t)(?=,\s*(?:i mean|actually),?\s+(?:"# + subject
+            + #"(?:['’](?:s|re|m|ve|ll|d))?\s+)?(?:(?:am|is|are|was|were|do|does|did|have|has|had|can|will|would|could|should)\s+)?(?:not|never|cannot|\w+n['’]t)\b)"#,
         #"\bscratch that\b"#,
+        // "Never mind" that takes back what came before it ("Never mind, don't send it");
+        // "never mind the cost" keeps its negative.
+        #"\bnever\s?mind\b(?=\s*(?:[,.;:!?]|$))"#,
     ].joined(separator: "|")
 
-    /// Whether a rewrite kept what the speaker corrected to with a bare "no" ("Turn the
-    /// alerts on, no, off" → "off"), not the value it replaced. The replacement is what
-    /// was said after the "no" up to the next pause: its numbers ("50, no, 60") must all
-    /// be written, and otherwise its first word that isn't a function word ("in the
-    /// kitchen, no, in the garage" → "garage"). The number check can't do this, since it
-    /// is skipped once a correction was said.
+    /// Who a restated verb belongs to in a correction: "I mean, I do", "actually, it is".
+    private static let subject = "(?:i|you|we|they|he|she|it|this|that|there|these|those)"
+
+    /// Whether a rewrite kept what the speaker corrected to ("Turn the alerts on, no, off"
+    /// → "off"), not the value it replaced. A correction is said after a pause: "no", "no,
+    /// wait", "wait", "sorry", "I mean", "make that", "or rather", "scratch that" (and
+    /// "sorry, not Thursday," before the replacement); at the start of a sentence only a
+    /// compound one ("No, wait,", "Sorry, I mean"), since a bare "No," or "Sorry," there
+    /// is usually an answer or an apology. The replacement is what follows, up to the next
+    /// pause: its numbers ("50, no, 60") must all be written, and so must its value when
+    /// it starts with a number in words ("twenty-five, no, twenty-six" → 26 or "twenty-
+    /// six"), or else its first word that names something ("in the kitchen, no, in the
+    /// garage" → "garage"; "no, I mean MySQL" → "MySQL"). The number check can't do this,
+    /// since it is skipped once a correction was said.
     static func keepsReplacements(_ text: String, transcript: String) -> Bool {
-        let cue = try! NSRegularExpression(pattern: #"(?i)(?<=,\s)no,\s+"#)
+        let word = #"(?:no|wait|sorry|i mean|make that|or rather|scratch that|that['’]s (?:wrong|not right))"#
+        let more = #"(?:[,.]?\s+(?:"# + word + #"|not\s+[^,;:.!?]+(?=,)))*[,.]?\s+"#
+        let cue = try! NSRegularExpression(pattern: "(?i)(?:(?<=,\\s)" + word + "|(?:^|(?<=[.!?]\\s))"
+            + word + #"[,.]?\s+(?:"# + word + #"|not\s+[^,;:.!?]+(?=,)))"# + more)
         // Words that lead into the replacement without naming it ("no, to the whole
-        // company").
-        let function: Set<String> = ["the", "a", "an", "to", "at", "on", "in", "into", "onto", "my", "your", "our",
-                                     "their", "his", "her", "its", "this", "that", "these", "those", "whole", "entire",
-                                     "for", "with", "from", "of", "by"]
-        // Words that start another correction ("no, wait, …", "no, not Tuesday") rather
-        // than the replacement.
-        let skipped: Set<String> = ["wait", "sorry", "actually", "scratch", "make", "not", "no"]
-        // Number words, as the digits a rewrite may write instead: "sixty" is any number
-        // starting with 6 (60, 65, 600), "fifteen" any starting with 15.
-        let numberWords: [String: String] = [
-            "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
-            "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
-            "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "2",
-            "thirty": "3", "forty": "4", "fifty": "5", "sixty": "6", "seventy": "7", "eighty": "8", "ninety": "9",
-            "hundred": "1", "thousand": "1",
+        // company", "no, it's Wednesday", "no, let's do Tuesday", "no, just the team").
+        let function: Set<String> = [
+            "the", "a", "an", "to", "at", "on", "in", "into", "onto", "my", "your", "our", "their", "his", "her",
+            "its", "this", "that", "these", "those", "whole", "entire", "for", "with", "from", "of", "by", "if",
+            "when", "and", "but", "or", "because", "then",
         ]
-        let writtenStems = Set(words(text)), writtenNumbers = numbers(text)
+        let leadIns: Set<String> = [
+            "i", "you", "we", "they", "he", "she", "it", "me", "us", "them", "let", "lets", "there", "here",
+            "is", "are", "was", "were", "be", "am", "do", "does", "did", "will", "would", "can", "could", "should",
+            "shall", "have", "has", "had", "go", "going", "make", "use", "just", "only", "like", "so", "well", "oh",
+            "okay", "um", "uh", "think", "guess", "suppose", "maybe", "probably", "perhaps", "rather", "instead",
+            "actually", "really", "definitely", "wait", "sorry", "mean", "scratch", "not", "no", "don", "doesn",
+            "didn", "isn", "aren", "wasn", "weren", "won", "wouldn", "couldn", "shouldn", "haven", "hasn", "hadn",
+        ]
+        let writtenStems = Set(words(text)), writtenNumbers = Set(numbers(text))
         let writtenTokens = Set(text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
         for match in cue.matches(in: transcript, range: NSRange(transcript.startIndex..., in: transcript)) {
             guard let range = Range(match.range, in: transcript) else { continue }
@@ -453,11 +864,7 @@ public enum Output {
             // Up to the next pause: a comma, semicolon, colon or sentence end before a space.
             let end = rest.range(of: #"[,;:.!?](?=\s|$)"#, options: .regularExpression)?.lowerBound ?? rest.endIndex
             let replacement = String(rest[..<end])
-            let digits = numbers(replacement)
-            if !digits.isEmpty {
-                if !digits.allSatisfy(writtenNumbers.contains) { return false }
-                continue
-            }
+            if !numbers(replacement).allSatisfy(writtenNumbers.contains) { return false }
             // Words without their contraction ("that's" → "that") or punctuation.
             let tokens = replacement.lowercased().replacingOccurrences(of: "’", with: "'")
                 .split(whereSeparator: { $0.isWhitespace || $0 == "-" })
@@ -465,15 +872,78 @@ public enum Output {
                 .filter { !$0.isEmpty }
             // The first word that names something; a replacement of only function words
             // ("off, no, on") is that word itself.
-            guard let word = tokens.first(where: { !function.contains($0) }) ?? tokens.last,
-                  !skipped.contains(word) else { continue }
-            if let value = numberWords[word] {
-                if !writtenTokens.contains(word), !writtenNumbers.contains(where: { $0.hasPrefix(value) }) { return false }
-            } else if !writtenTokens.contains(word), word.count < 3 || !writtenStems.contains(stem(word)) {
+            guard let first = tokens.firstIndex(where: { !function.contains($0) && !leadIns.contains($0) })
+                    ?? tokens.lastIndex(where: { !leadIns.contains($0) }) else { continue }
+            if let spoken = spokenNumber(tokens[first...]) {
+                // A replacement may leave out the scale of the number it replaces: "fifty
+                // thousand, sorry, sixty" is sixty thousand.
+                var values = [spoken.value]
+                if spoken.value < 1000, let scale = scale(before: transcript[..<range.lowerBound]) {
+                    values.append(spoken.value * scale)
+                }
+                if !values.contains(where: { writtenNumbers.contains(String($0)) }),
+                   !spoken.words.allSatisfy(writtenTokens.contains) {
+                    return false
+                }
+            } else if !writtenTokens.contains(tokens[first]),
+                      tokens[first].count < 3 || !writtenStems.contains(stem(tokens[first])) {
                 return false
             }
         }
         return true
+    }
+
+    /// The scale of the number in the clause just before a correction: 1000 for "fifty
+    /// thousand" or "50,000", 100 for "five hundred". nil when it has none.
+    private static func scale(before correction: Substring) -> Int? {
+        let before = correction.trimmingCharacters(in: CharacterSet(charactersIn: ", "))
+        // The clause runs back to the last pause; a comma inside "50,000" isn't one.
+        let start = before.range(of: #"[,;:.!?]\s(?!.*[,;:.!?]\s)"#, options: .regularExpression)?.upperBound
+        let clause = before[(start ?? before.startIndex)...]
+        let scales = ["hundred": 100, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000]
+        let words = clause.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        if let word = words.last(where: { scales[String($0)] != nil }) { return scales[String(word)] }
+        // Digits: the largest of those scales the number is a whole multiple of.
+        let number = clause.range(of: #"\d{1,3}(?:,\d{3})+$|\d+$"#, options: .regularExpression)
+            .flatMap { Int(clause[$0].filter(\.isNumber)) }
+        guard let number, number > 0 else { return nil }
+        return [1_000_000_000, 1_000_000, 1_000, 100].first { number >= $0 && number % $0 == 0 }
+    }
+
+    /// The number said in words at the start of some words, and the words that say it:
+    /// "twenty six" is 26, "a thousand dollars" 1000, "one hundred and five" 105. nil when
+    /// they don't start with a number.
+    static func spokenNumber(_ tokens: ArraySlice<String>) -> (value: Int, words: [String])? {
+        let units = ["zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+                     "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+                     "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+                     "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90]
+        let scales = ["thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000]
+        var total = 0, current = 0, said: [String] = []
+        var index = tokens.startIndex
+        while index < tokens.endIndex {
+            let token = tokens[index]
+            let following = index + 1 < tokens.endIndex ? tokens[index + 1] : ""
+            if let value = units[token] {
+                current += value
+            } else if token == "hundred" {
+                current = max(current, 1) * 100
+            } else if let scale = scales[token] {
+                total += max(current, 1) * scale
+                current = 0
+            } else if ["a", "an"].contains(token), said.isEmpty, following == "hundred" || scales[following] != nil {
+                index += 1
+                continue
+            } else if token == "and", !said.isEmpty, units[following] != nil {
+                index += 1
+                continue
+            } else {
+                break
+            }
+            said.append(token)
+            index += 1
+        }
+        return said.isEmpty ? nil : (total + current, said)
     }
 
     /// Capitalizes the first letter of each sentence ("…automatically? yes" → "Yes"). A
@@ -509,9 +979,10 @@ public enum Output {
     }
 
     /// Whether a word ends a sentence: ".", "?" or "!" at its end (before any closing
-    /// quotes), and not an abbreviation such as "e.g.", "p.m." or "vs.". A file name or
-    /// domain ("auth.swift.", "example.com.") ends one: only single letters joined by dots
-    /// are abbreviations.
+    /// quotes), and not an abbreviation such as "e.g.", "p.m.", "M.Sc." or "vs.". A file
+    /// name or domain ("auth.swift.", "example.com.", "io.js.") ends one: only pieces of
+    /// one or two letters joined by dots, at least one of them a single letter, are
+    /// abbreviations.
     private static func endsSentence(_ token: String) -> Bool {
         var core = Substring(token)
         while let last = core.last, "”’\"')]".contains(last) { core = core.dropLast() }
@@ -519,7 +990,9 @@ public enum Output {
         guard mark == "." else { return true }
         let word = core.dropLast().lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "\"“‘'(["))
         let abbreviations: Set<String> = ["vs", "cf", "etc", "approx", "mr", "mrs", "ms", "dr", "st", "ph.d"]
-        let initials = word.range(of: #"^\p{L}(?:\.\p{L})+$"#, options: .regularExpression) != nil
+        let parts = word.split(separator: ".", omittingEmptySubsequences: false)
+        let initials = parts.count > 1 && parts.contains { $0.count == 1 }
+            && parts.allSatisfy { (1...2).contains($0.count) && $0.allSatisfy(\.isLetter) }
         return !initials && !abbreviations.contains(word)
     }
 
@@ -538,10 +1011,12 @@ public enum Output {
     /// removed, so a correction's negative isn't counted twice. Only words that always
     /// need a noun after them count as cut off: "her", "his", "to" and "of" often end a
     /// finished phrase ("Don't call her, she's busy", "I don't want to, but…", "It's not
-    /// his, it's mine").
+    /// his, it's mine"). A filler after the pause means the phrase goes on, so the
+    /// negative is meant: "It's not just, like, a bug", "We should not only, you know, fix
+    /// it".
     static func abandonedNegations(_ text: String) -> Int {
         let text = withoutCorrectionPhrases(text)
-        let pattern = try! NSRegularExpression(pattern: #"(?i)\b(?:not|no|none|never|without|\w+n['’]t)(?:\s+\w+)?\s+(?:the|a|an|my|your|our|their|its|just|only),"#)
+        let pattern = try! NSRegularExpression(pattern: #"(?i)\b(?:not|no|none|never|without|\w+n['’]t)(?:\s+\w+)?\s+(?:the|a|an|my|your|our|their|its|just|only),(?!\s*(?:like|you know|i mean|um+|uh+|er+|erm|sort of|kind of|basically|literally|well)\b)"#)
         return pattern.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
     }
 

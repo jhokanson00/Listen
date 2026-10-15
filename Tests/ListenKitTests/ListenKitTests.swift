@@ -474,4 +474,243 @@ import Testing
     @Test func parsesVocabulary() {
         #expect(Vocabulary.parse("SwiftUI\n swiftui , Claude Code,,\n\nPane") == ["SwiftUI", "Claude Code", "Pane"])
     }
+
+    @Test func takenBackNegativeNeedsItsSubject() {
+        // No subject before the restated verb: the negative is meant, and dropping it flips.
+        #expect(Output.tidy("That's actually what is needed.", transcript: "That's not, actually, what is needed.") == nil)
+        #expect(Output.tidy("That's what was agreed.", transcript: "That's not, I mean, what was agreed.") == nil)
+        #expect(Output.tidy("I have, actually. Have you?", transcript: "I haven't, actually, have you?") == nil)
+        #expect(Output.tidy("I do, actually. Do you?", transcript: "I don't, actually, do you?") == nil)
+        #expect(Output.tidy("We actually do code reviews on Fridays.", transcript: "We don't, actually, do code reviews on Fridays.") == nil)
+        #expect(Output.tidy("It is, actually, is it?", transcript: "It isn't, actually, is it?") == nil)
+        // With its subject, the positive takes the negative back, contracted or not.
+        #expect(Output.tidy("I do want the dark mode.", transcript: "I don't, I mean, I do want the dark mode.") != nil)
+        #expect(Output.tidy("It's broken.", transcript: "It isn't, I mean, it's broken.") != nil)
+        #expect(Output.tidy("It's ready.", transcript: "It's not, I mean, it's ready.") != nil)
+    }
+
+    @Test func restartedNegativeCountsOnce() {
+        #expect(Output.tidy("I don't think so.", transcript: "I don't, I mean, I don't think so.") != nil)
+        #expect(Output.tidy("It isn't ready yet.", transcript: "It's not, I mean, it isn't ready yet.") != nil)
+        #expect(Output.tidy("I won't be there.", transcript: "I can't, I mean, I won't be there.") != nil)
+        #expect(Output.tidy("It is not working.", transcript: "It's not, I mean, it is not working.") != nil)
+        // One of the two is still meant.
+        #expect(Output.tidy("I think so.", transcript: "I don't, I mean, I don't think so.") == nil)
+        #expect(Output.tidy("It is working.", transcript: "It's not, I mean, it is not working.") == nil)
+    }
+
+    @Test func numberWordReplacementsAreValues() {
+        #expect(Output.tidy("Set it to 25.", transcript: "Set it to twenty-five, no, twenty-six.") == nil)
+        #expect(Output.tidy("Set it to 25.", transcript: "Set it to twenty five, no, twenty six.") == nil)
+        #expect(Output.tidy("Raise the budget to $100.", transcript: "Raise the budget to a hundred, no, a thousand dollars.") == nil)
+        #expect(Output.tidy("Order 5 boxes.", transcript: "Order five, no, fifty boxes.") == nil)
+        #expect(Output.tidy("Set the timer for 30 minutes.", transcript: "Set the timer for thirty, no, three minutes.") == nil)
+        #expect(Output.tidy("Give it 10 points.", transcript: "Give it ten, no, one point.") == nil)
+        #expect(Output.tidy("Set it to twenty-five.", transcript: "Set it to twenty-five, no, twenty-six.") == nil)
+        // The value said, in digits or words, or with the scale of the number it replaced.
+        #expect(Output.tidy("Set it to 26.", transcript: "Set it to twenty-five, no, twenty-six.") != nil)
+        #expect(Output.tidy("Set it to twenty-six.", transcript: "Set it to twenty-five, no, twenty-six.") != nil)
+        #expect(Output.tidy("Raise the budget to $1,000.", transcript: "Raise the budget to a hundred, no, a thousand dollars.") != nil)
+        #expect(Output.tidy("Give it one point.", transcript: "Give it ten, no, one point.") != nil)
+        #expect(Output.tidy("The budget is 60,000.", transcript: "The budget is fifty thousand, sorry, sixty.") != nil)
+        #expect(Output.tidy("The budget is $60,000.", transcript: "The budget is $50,000, sorry, sixty.") != nil)
+        #expect(Output.spokenNumber(["one", "hundred", "and", "five"])?.value == 105)
+        #expect(Output.spokenNumber(["a", "thousand", "dollars"])?.value == 1000)
+        #expect(Output.spokenNumber(["dollars"]) == nil)
+    }
+
+    @Test func replacementsAfterOtherCorrectionWords() {
+        #expect(Output.tidy("Let's meet on Thursday.", transcript: "Let's meet on Thursday, no, wait, Friday.") == nil)
+        #expect(Output.tidy("Set the limit to 50.", transcript: "Set the limit to 50, no, wait, 60.") == nil)
+        #expect(Output.tidy("Set the limit to 50.", transcript: "Set the limit to 50, sorry, 60.") == nil)
+        #expect(Output.tidy("Meet me at the north entrance at 6.",
+                            transcript: "Meet me at the north entrance, I mean the south entrance, at 6.") == nil)
+        #expect(Output.tidy("Send it to Mark.", transcript: "Send it to Mark. Sorry, not Mark, Mike.") == nil)
+        #expect(Output.tidy("The budget is 50,000.", transcript: "The budget is 50,000. Sorry, I mean 15,000.") == nil)
+        #expect(Output.tidy("Let's meet on Thursday at 2.", transcript: "Let's meet on Thursday. No, wait, Friday at 2.") == nil)
+        // The faithful versions.
+        #expect(Output.tidy("Set the limit to 60.", transcript: "Set the limit to 50, sorry, 60.") != nil)
+        #expect(Output.tidy("Meet me at the south entrance at 6.",
+                            transcript: "Meet me at the north entrance, I mean the south entrance, at 6.") != nil)
+        #expect(Output.tidy("Send it to Mike.", transcript: "Send it to Mark. Sorry, not Mark, Mike.") != nil)
+        #expect(Output.tidy("The budget is 15,000.", transcript: "The budget is 50,000. Sorry, I mean 15,000.") != nil)
+        #expect(Output.tidy("Let's meet on Friday at 2.", transcript: "Let's meet on Thursday. No, wait, Friday at 2.") != nil)
+        // "No," or "I mean," opening a sentence is an answer or a filler, not a correction.
+        #expect(Output.keepsReplacements("We should wait.", transcript: "No, I don't think so. We should wait."))
+        #expect(Output.keepsReplacements("I missed the call.", transcript: "Sorry, I missed the call."))
+        #expect(Output.tidy("We could hire someone if we had the budget.",
+                            transcript: "We could, I mean, if we had the budget, we could hire someone.") != nil)
+    }
+
+    @Test func replacementWordSkipsPronounsAndFiller() {
+        #expect(Output.tidy("Let's use MySQL.", transcript: "Let's use Postgres, no, I mean MySQL.") != nil)
+        #expect(Output.tidy("The meeting is Wednesday.", transcript: "The meeting is Tuesday, no, it's Wednesday.") != nil)
+        #expect(Output.tidy("Send it Tuesday.", transcript: "Send it Monday, no, let's do Tuesday.") != nil)
+        #expect(Output.tidy("Use the red one.", transcript: "Use the blue one, no, that's wrong, the red one.") != nil)
+        #expect(Output.tidy("Send it to the team only.", transcript: "Send it to everyone, no, just the team.") != nil)
+        #expect(Output.tidy("Let's use Postgres.", transcript: "Let's use Postgres, no, I mean MySQL.") == nil)
+        #expect(Output.tidy("The meeting is Tuesday.", transcript: "The meeting is Tuesday, no, it's Wednesday.") == nil)
+        #expect(Output.tidy("Use the blue one.", transcript: "Use the blue one, no, that's wrong, the red one.") == nil)
+    }
+
+    @Test func doAndHaveQuestionsWithQuantifiersAndNames() {
+        #expect(Output.tidy("Do any of you know if it's ready?", transcript: "Do any of you know if it's ready.") != nil)
+        #expect(Output.tidy("Do all the tests pass?", transcript: "Do all the tests pass.") != nil)
+        #expect(Output.tidy("Do both builds fail?", transcript: "Do both builds fail.") != nil)
+        #expect(Output.tidy("Do Tom and Sarah know about the change?", transcript: "Do Tom and Sarah know about the change.") != nil)
+        #expect(Output.tidy("Have any of the builds failed?", transcript: "Have any of the builds failed.") != nil)
+        #expect(Output.tidy("Have Tom and Sarah seen it?", transcript: "Have Tom and Sarah seen it.") != nil)
+        #expect(Output.tidy("Do the new tests pass?", transcript: "Do the new tests pass.") != nil)
+        #expect(Output.tidy("Do these look right?", transcript: "Do these look right.") != nil)
+        // Instructions with a noun phrase stay instructions.
+        #expect(Output.tidy("Do the new tests?", transcript: "Do the new tests.") == nil)
+        #expect(Output.tidy("Do the failing tests first?", transcript: "Do the failing tests first.") == nil)
+        #expect(Output.tidy("Do your best work?", transcript: "Do your best work.") == nil)
+        #expect(Output.tidy("Do all the tests first?", transcript: "Do all the tests first.") == nil)
+        #expect(Output.tidy("Do some testing?", transcript: "Do some testing.") == nil)
+        #expect(Output.tidy("Have Tom review it?", transcript: "Have Tom review it.") == nil)
+    }
+
+    @Test func pseudoCleftsStayStatements() {
+        #expect(Output.tidy("What worries me is the latency?", transcript: "What worries me is the latency.") == nil)
+        #expect(Output.tidy("What matters most is the speed?", transcript: "What matters most is the speed.") == nil)
+        #expect(Output.tidy("What bothers me is that the tests are slow?",
+                            transcript: "What bothers me is that the tests are slow.") == nil)
+        #expect(Output.tidy("What happened is the build failed?", transcript: "What happened is the build failed.") == nil)
+        // Questions that open the same way.
+        #expect(Output.tidy("What time is it?", transcript: "What time is it.") != nil)
+        #expect(Output.tidy("Which tests are failing?", transcript: "Which tests are failing.") != nil)
+        #expect(Output.tidy("Which class is broken?", transcript: "Which class is broken.") != nil)
+    }
+
+    @Test func notJustBeforeAFillerIsMeant() {
+        #expect(Output.tidy("It's just a bug, it's a design problem.",
+                            transcript: "It's not just, like, a bug, it's a design problem.") == nil)
+        #expect(Output.tidy("We should only fix it.", transcript: "We should not only, you know, fix it.") == nil)
+        #expect(Output.tidy("It's not just a bug, it's a design problem.",
+                            transcript: "It's not just, like, a bug, it's a design problem.") != nil)
+        #expect(Output.abandonedNegations("It's not just, like, a bug.") == 0)
+        #expect(Output.abandonedNegations("It shows all the clients, not the, just the mo, like not the active ones.") == 1)
+    }
+
+    @Test func neverMindTakesBackWhatCameBefore() {
+        #expect(Output.tidy("Don't send it.", transcript: "Never mind, don't send it.") != nil)
+        #expect(Output.tidy("Send it.", transcript: "Never mind, don't send it.") == nil)
+        #expect(Output.tidy("Mind the cost, ship it.", transcript: "Never mind the cost, ship it.") == nil)
+    }
+
+    @Test func shortDottedAbbreviationsDontEndSentences() {
+        #expect(Output.sentenceCase("her M.Sc. thesis is long") == "Her M.Sc. thesis is long")
+        #expect(Output.sentenceCase("she has a B.Sc. from Leeds") == "She has a B.Sc. from Leeds")
+        #expect(Output.sentenceCase("fix it in io.js. then retry") == "Fix it in io.js. Then retry")
+    }
+}
+
+@Suite struct RepairTests {
+    /// The transcript as the rewrite sees it, after the mechanical clean-up.
+    func cleaned(_ heard: String) -> String { Output.basic(Output.spokenPunctuation(heard)) }
+
+    func repaired(_ reply: String, said: String) -> String? {
+        Output.repair(Output.review(reply, transcript: said), transcript: said)
+    }
+
+    @Test func reportsWhyItRejected() {
+        #expect(Output.review("Fix the login bug.", transcript: "can you fix the login bug").rejections.isEmpty)
+        #expect(Output.review("Don't include the appendix.", transcript: "Don't not include the appendix.").rejections
+            == [.negativeLost])
+        #expect(Output.review("Is the cache stale?", transcript: "The cache is stale.").rejections == [.questionAdded])
+        #expect(Output.review("Hi Tom,\n\nOkay, that sounds great.", transcript: "Okay, that sounds great.").rejections
+            == [.inventedName])
+        #expect(Output.review("", transcript: "hello there").rejections == [.empty])
+        let dropped = Output.review("The meeting is on Monday at 3.",
+                                    transcript: "The meeting is on Monday at 3. Can you make it?").rejections
+        #expect(dropped.contains(.questionLost) && dropped.allSatisfy(\.isMissingContent))
+        #expect(!Output.Rejection.negativeAdded.isMissingContent && !Output.Rejection.wordsInvented.isMissingContent)
+    }
+
+    @Test func putsBackTheDroppedClosingQuestion() {
+        // From real use: a clean rewrite that dropped only "What do you think?".
+        let said = cleaned("One of the things that I'm noticing about my outputs is they are um, pretty damn accurate to what I say, which sometimes is good. Um, But at the same time, Like, I feel like they could be made better, and I'm not entirely sure how to describe that. You know, when I think about like, you know, if I gave you the same input of text and asked you to output something, um, that was like effective and legible and to, you know, possibly suggest further context underneath. I feel like you could do it. Um, but it doesn't seem like the, uh, Apple stuff does that. And I don't know if that's necessarily the the the right approach. Like maybe I just need to keep it exactly as it is. What do you think?")
+        let reply = "One of the things I'm noticing about my outputs is they are pretty damn accurate to what I say, which sometimes is good. But at the same time, I feel like they could be made better, and I'm not entirely sure how to describe that. When I think about if I gave you the same input of text and asked you to output something, that was effective and legible and to possibly suggest further context underneath. I feel like you could do it. but it doesn't seem like the Apple stuff does that. And I don't know if that's necessarily the right approach. Maybe I just need to keep it exactly as it is."
+        #expect(Output.review(reply, transcript: said).rejections == [.questionLost])
+        #expect(repaired(reply, said: said) == reply + " What do you think?")
+    }
+
+    @Test func putsBackADroppedSentenceWhereItWasSaid() {
+        // From real use: the middle of the reasoning went missing.
+        let said = cleaned("So, in the invoices section of, um, of the settings, uh, general, uh, screenshot attached. I put this in as a as kind of a default thing because it's what worked for me. But like, I might invoice hourly and some other coach might default to only invoicing by package. So we need to rethink this particular card.")
+        let reply = "In the Invoices section of Settings, general, screenshot attached. I put this in as a default because it's what worked for me. But we need to rethink this particular card."
+        #expect(repaired(reply, said: said) == "In the Invoices section of Settings, general, screenshot attached. I put this in as a default because it's what worked for me. But like, I might invoice hourly and some other coach might default to only invoicing by package. But we need to rethink this particular card.")
+    }
+
+    @Test func putsBackADroppedSentenceWithItsNegative() {
+        let said = cleaned("I don't know if we can do anything about this. But whenever I change pages, there's like a like a little blink where it's just like a real simplified, um, greyish background that shows up. Obviously, these are tables loading and stuff like that. Um, I don't know. I find it distracting, but if there's nothing we can do about it, that's fine.")
+        // Kept in order, it goes back between its neighbours.
+        let clean = "I don't know if we can do anything about this. Whenever I change pages, there's a little blink where it's just a real simplified, greyish background that shows up. Obviously, these are tables loading and stuff like that. I find it distracting, but if there's nothing we can do about it, that's fine."
+        #expect(Output.review(clean, transcript: said).rejections == [.negativeLost])
+        #expect(repaired(clean, said: said) == "I don't know if we can do anything about this. Whenever I change pages, there's a little blink where it's just a real simplified, greyish background that shows up. Obviously, these are tables loading and stuff like that. I don't know. I find it distracting, but if there's nothing we can do about it, that's fine.")
+        // Moved first, as a request: what was said first goes before what followed it.
+        let prompt = "I find it distracting, but if there's nothing we can do about it, that's fine. Whenever I change pages, there's a little blink where a real simplified, greyish background shows up. Obviously, these are tables loading and stuff like that."
+        #expect(repaired(prompt, said: said) == "I find it distracting, but if there's nothing we can do about it, that's fine. I don't know if we can do anything about this. Whenever I change pages, there's a little blink where a real simplified, greyish background shows up. Obviously, these are tables loading and stuff like that. I don't know.")
+    }
+
+    @Test func putsBackLostNumbers() {
+        let said = cleaned("Um, what if I'm looking at, like I've got 3 screens. What if I'm looking at one of the screens with the issue?")
+        #expect(repaired("What if I'm looking at one of the screens with the issue?", said: said)
+            == "What if I'm looking at, like I've got 3 screens. What if I'm looking at one of the screens with the issue?")
+    }
+
+    @Test func putsTrailingSentencesAtTheEnd() {
+        let said = "Fix the login bug and update the docs. What do you think?"
+        #expect(repaired("Fix the login bug.\n- Update the docs.", said: said)
+            == "Fix the login bug.\n- Update the docs.\n\nWhat do you think?")
+        #expect(repaired("Fix the login bug and update the docs", said: said)
+            == "Fix the login bug and update the docs. What do you think?")
+    }
+
+    @Test func neverRepairsAChangedMeaning() {
+        // A flipped negative: no sentence is missing, so there is nothing to put back.
+        #expect(repaired("Don't include the appendix.", said: "Don't not include the appendix.") == nil)
+        // A flip next to a dropped sentence is still a flip.
+        #expect(repaired("It works on Safari.", said: "It doesn't work on Safari. Can you check?") == nil)
+        #expect(repaired("I like it. The layout is fine.",
+                         said: "I don't like it. Can you change the colors? The layout is fine.") == nil)
+        // An answer in place of the question.
+        #expect(repaired("Here's the plan, we ship on Friday. I think it's a good plan.",
+                         said: "Here's the plan, we ship on Friday. What do you think?") == nil)
+        // A question turned into a statement is still there, just changed.
+        #expect(repaired("We should use Postgres. I'm leaning that way.",
+                         said: "Should we use Postgres? I'm leaning that way.") == nil)
+        // A name, an example or a translation, even with a sentence dropped as well.
+        #expect(repaired("Hi Tom,\n\nThe numbers look good.", said: "The numbers look good. What do you think?") == nil)
+        #expect(repaired("J'adore les matins.", said: "Translate this into French. I love mornings.") == nil)
+        // A "?" the speaker didn't word, with a sentence dropped.
+        #expect(repaired("Is the cache stale?", said: "The cache is stale. Clear it before the release.") == nil)
+        // A sentence of the model's own, which a put-back sentence could repeat.
+        #expect(repaired("The settings page is slow to open. Find out why.",
+                         said: "Can you look at the settings page, it's really slow when I open it. I think it's the images. What do you think?") == nil)
+    }
+
+    @Test func putsBackEverySentenceDroppedWithTheQuestion() {
+        #expect(repaired("The deploy failed twice today.",
+                         said: "The deploy failed twice today. I checked the logs and the disk is full. What do you think?")
+            == "The deploy failed twice today. I checked the logs and the disk is full. What do you think?")
+        // A start the speaker abandoned stays out.
+        #expect(repaired("The API is down again and the login fails.",
+                         said: "I was going to say the. The API is down again and the login fails. Can you look?")
+            == "The API is down again and the login fails. Can you look?")
+    }
+
+    @Test func neverPutsBackWhatWasCorrectedAway() {
+        #expect(repaired("We ship Monday.", said: "Can we ship Friday? Actually no, scratch that. We ship Monday.") == nil)
+        #expect(repaired("It's definitely the red one.",
+                         said: "I think it's the red one, or maybe the blue one. No, it's definitely the red one.") == nil)
+        // From real use: "I mean" switches the word check off, so putting back only the
+        // dropped "I don't know." would pass with two sentences still missing.
+        let said = cleaned("Is having the ICF credential in general settings the right place for it. I feel like, um, this is Yeah, I mean, maybe it is. I don't know. Just curious what you think.")
+        #expect(repaired("Is having the ICF credential in general settings the right place for it?", said: said) == nil)
+        // A correction elsewhere doesn't stop a question that wasn't corrected.
+        #expect(repaired("The budget is 15,000.", said: "The budget is 50,000. Sorry, I mean 15,000. Can you update the sheet?")
+            == "The budget is 15,000. Can you update the sheet?")
+    }
 }
