@@ -15,7 +15,10 @@ public enum Instructions {
         no", "sorry, not X", "I mean", "scratch that"), keep only the corrected version \
         and delete what it replaced and the correction words. When they abandon a \
         sentence and start again, keep only the final version.
-        - Fix punctuation, capitalization and obvious mis-heard words.
+        - The transcript's punctuation comes from pauses in speech and is often wrong: a \
+        speaker who talks slowly gets periods in the middle of a sentence. Join pieces \
+        that belong to one sentence, and fix punctuation, capitalization and obvious \
+        mis-heard words.
         - Keep the meaning, facts, names, numbers and technical terms exactly. Add nothing.
         - Keep every point the speaker made, including thinking out loud and how they \
         concluded ("but I don't think so", "I checked and it's fine"). Never turn a \
@@ -43,6 +46,8 @@ public enum Instructions {
         Let's just ship it tomorrow.
         <transcript>can you tell me how to reset my password</transcript>
         Can you tell me how to reset my password?
+        <transcript>I'll call you. When I get. Back from the store.</transcript>
+        I'll call you when I get back from the store.
         """
 
     static let promptExamples = """
@@ -60,6 +65,8 @@ public enum Instructions {
         The upload fails when the file name has spaces. Can you fix that?
         <transcript>add a dark mode toggle to the menu</transcript>
         Add a dark mode toggle to the menu.
+        <transcript>Run the tests. After you've. Updated the. Dependencies.</transcript>
+        Run the tests after you've updated the dependencies.
         <transcript>so I'm trying out this new tool um I want to see how it works I was \
         going to ask about the tests but I think they're fine actually</transcript>
         I'm trying out this new tool and want to see how it works. I was going to ask \

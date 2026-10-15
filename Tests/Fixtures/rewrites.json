@@ -732,5 +732,32 @@
       "end quote"
     ],
     "notes": "From real use: 'quote … end quote' becomes quotation marks."
+  },
+  {
+    "id": "live-pause-split-prompt",
+    "style": "prompt",
+    "said": "I'll just let you know. When I'm done. Checking the, um, system.",
+    "mustContain": [
+      "know when i'm done checking the system"
+    ],
+    "notes": "From real use: slow speech split one sentence into three at the pauses."
+  },
+  {
+    "id": "pause-split-clean",
+    "style": "clean",
+    "said": "We should probably. Move the launch. To next Friday. Because the docs aren't ready.",
+    "mustContain": [
+      "move the launch to next friday"
+    ],
+    "notes": "Pause-split sentence rejoined; a separate 'Because …' clause is acceptable."
+  },
+  {
+    "id": "pause-two-real-sentences",
+    "style": "clean",
+    "said": "The build passed. Ship it tomorrow.",
+    "mustContain": [
+      "passed. ship it"
+    ],
+    "notes": "Two real sentences must stay two sentences."
   }
 ]
