@@ -25,6 +25,18 @@ enum Settings {
 
     static var vocabulary: [String] { Vocabulary.parse(vocabularyText) }
 
+    /// Listen for unusual words on screen. On by default; works once Accessibility is allowed.
+    static var useScreen: Bool {
+        get { defaults.object(forKey: "useScreen") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "useScreen") }
+    }
+
+    /// Off by default. See TestLog.
+    static var keepTestLog: Bool {
+        get { defaults.bool(forKey: "keepTestLog") }
+        set { defaults.set(newValue, forKey: "keepTestLog") }
+    }
+
     static var launchAtLogin: Bool {
         get { SMAppService.mainApp.status == .enabled }
         set {

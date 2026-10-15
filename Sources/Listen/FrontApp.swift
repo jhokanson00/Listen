@@ -73,11 +73,14 @@ enum Paster {
         up?.post(tap: .cghidEventTap)
 
         // Give the app time to read the clipboard before putting the old contents back.
+        // Done in the background so Listen is ready again at once.
         let changeCount = board.changeCount
-        try? await Task.sleep(for: .milliseconds(400))
-        if board.changeCount == changeCount, !saved.isEmpty {
-            board.clearContents()
-            board.writeObjects(saved)
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if board.changeCount == changeCount, !saved.isEmpty {
+                board.clearContents()
+                board.writeObjects(saved)
+            }
         }
         return true
     }

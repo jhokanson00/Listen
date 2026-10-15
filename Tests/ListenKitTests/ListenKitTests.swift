@@ -17,6 +17,28 @@ import Testing
     }
 }
 
+@Suite struct ScreenTermsTests {
+    @Test func keepsDistinctiveWords() {
+        let screen = """
+            The AuthManager crashed in auth.swift:42 with token_expired.
+            Error: JSON decode failed. See https://example.com/x or mail me@x.com
+            This is fine. Sarah merged the my-repo branch for v2 yesterday.
+            """
+        let terms = ScreenTerms.extract(from: [screen])
+        for expected in ["AuthManager", "auth.swift", "token_expired", "JSON", "Sarah", "my-repo", "v2"] {
+            #expect(terms.contains(expected), "missing \(expected)")
+        }
+        for unexpected in ["The", "Error", "This", "fine", "crashed", "https", "me@x.com", "42"] {
+            #expect(!terms.contains(unexpected), "kept \(unexpected)")
+        }
+    }
+
+    @Test func ranksByFrequencyAndLimits() {
+        let terms = ScreenTerms.extract(from: ["fooBar bazQux bazQux", "bazQux fooBar zipZap"], limit: 2)
+        #expect(terms == ["bazQux", "fooBar"])
+    }
+}
+
 @Suite struct OutputTests {
     @Test func stripsPreambleAndQuotes() {
         let said = "um so can you fix the login bug"

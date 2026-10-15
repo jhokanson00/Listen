@@ -43,10 +43,28 @@ public enum Output {
         // A question that comes back without a question mark was answered, not edited;
         // a question mark that wasn't spoken means a statement was turned into a question.
         if transcript.contains("?") != text.contains("?") { return nil }
-        // Every number that was said must survive; a missing one means a detail was lost.
-        if !Set(numbers(transcript)).isSubset(of: Set(numbers(text))) { return nil }
+        // Every number that was said must survive, unless the speaker corrected one away
+        // ("fifty thousand, sorry, sixty").
+        let corrected = correctionCues.contains { transcript.lowercased().contains($0) }
+        if !corrected, !Set(numbers(transcript)).isSubset(of: Set(numbers(text))) { return nil }
         // Much shorter means points were dropped, not just fillers.
         if spoken >= 12, Double(written) < Double(spoken) * 0.4 { return nil }
+        // A changed number of negatives flips the meaning ("don't not include" → "don't
+        // include", "I said probably" → "I said no").
+        if !corrected, negations(text) != negations(transcript) { return nil }
+        // Most of what was said must still be there, and most of what's written must have
+        // been said: catches dropped asides and sentences, softened swearing, and replies in
+        // another language or answers instead of rewrites.
+        let said = Set(contentWords(transcript)), wrote = Set(contentWords(text))
+        // A correction legitimately deletes what it replaced, so coverage isn't checked then.
+        if said.count >= 4, !corrected {
+            let kept = Double(said.intersection(wrote).count) / Double(said.count)
+            if kept < 0.7 { return nil }
+        }
+        if wrote.count >= 4 {
+            let grounded = Double(wrote.intersection(said).count) / Double(wrote.count)
+            if grounded < 0.6 { return nil }
+        }
         return text
     }
 
@@ -72,6 +90,28 @@ public enum Output {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static let correctionCues = ["no wait", "sorry", "i mean", "actually no", "actually, no",
+                                 "scratch that", "correction", "make that", "or maybe", "no, ",
+                                 "not that"]
+
+    private static let fillers: Set<String> = [
+        "um", "uh", "umm", "uhh", "hmm", "like", "know", "mean", "well", "basically",
+        "literally", "actually", "really", "just", "okay", "kind", "sort", "yeah", "right",
+        "wait", "sorry", "scratch", "that", "the", "and", "you", "this", "with", "for",
+    ].reduce(into: Set<String>()) { $0.insert(stem($1)) }
+
+    /// Stems of the words that carry meaning: what was said minus fillers.
+    static func contentWords(_ text: String) -> [String] {
+        words(text).filter { !fillers.contains($0) }
+    }
+
+    /// How many negatives a text contains ("not", "never", "don't", …).
+    static func negations(_ text: String) -> Int {
+        let lower = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        let tokens = lower.split(whereSeparator: { !$0.isLetter && $0 != "'" })
+        return tokens.filter { ["not", "no", "never", "nothing", "nobody", "nowhere", "neither", "nor", "cannot"].contains($0) || $0.hasSuffix("n't") }.count
+    }
+
     /// Numbers written as digits ("3", "10", "4.5").
     private static func numbers(_ text: String) -> [String] {
         text.split(whereSeparator: { !$0.isNumber && $0 != "." })
@@ -84,17 +124,22 @@ public enum Output {
     private static func words(_ text: String) -> [String] {
         text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
             .map(String.init).filter { $0.count >= 3 }
-            .map { word in
-                for suffix in ["ing", "ed", "es", "s", "e"] where word.hasSuffix(suffix) && word.count - suffix.count >= 2 {
-                    return String(word.dropLast(suffix.count))
-                }
-                return word
-            }
+            .map(stem)
+    }
+
+    private static func stem(_ word: String) -> String {
+        for suffix in ["ing", "ed", "es", "s", "e"] where word.hasSuffix(suffix) && word.count - suffix.count >= 2 {
+            return String(word.dropLast(suffix.count))
+        }
+        return word
     }
 
     /// The transcript with only light, safe fixes, used when no model is available.
-    public static func basic(_ transcript: String) -> String {
-        var text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    public static func basic(_ transcript: String, keepFillers: Bool = false) -> String {
+        // Hesitation sounds carry no meaning, so dropping them is always safe.
+        var text = keepFillers ? transcript : transcript.replacingOccurrences(
+            of: "(?i)\\b(um+|uh+|erm+|hmm+)\\b[,.]?\\s*", with: "", options: .regularExpression)
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = text.first else { return text }
         text.replaceSubrange(text.startIndex...text.startIndex, with: String(first).uppercased())
         return text

@@ -11,7 +11,7 @@ if [ "${LISTEN_UNIVERSAL:-0}" = 1 ]; then
 else
   ARCH_FLAGS=()
 fi
-swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
+swift build -c "$CONFIG" --product Listen ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
 BIN_DIR="$(swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)"
 
 APP="build/Listen.app"

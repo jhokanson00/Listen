@@ -75,7 +75,9 @@ final class Listener: @unchecked Sendable {
     // MARK: Recording
 
     /// Starts the microphone at once so no words are lost while the engine warms up.
-    func start(vocabulary: [String]) async throws {
+    /// `hints` are extra words to listen for (from the screen), awaited only after the
+    /// microphone is already running.
+    func start(vocabulary: [String], hints: Task<[String], Never>? = nil) async throws {
         guard Self.microphoneAllowed else { throw ListenerError.microphoneDenied }
         let locale = try await resolvedLocale()
         let transcriber = makeTranscriber(locale: locale)
@@ -104,9 +106,11 @@ final class Listener: @unchecked Sendable {
             modules: [transcriber],
             options: .init(priority: .userInitiated, modelRetention: .lingering))
         self.analyzer = analyzer
-        if !vocabulary.isEmpty {
+        var seen = Set<String>()
+        let words = (vocabulary + (await hints?.value ?? [])).filter { seen.insert($0.lowercased()).inserted }
+        if !words.isEmpty {
             let context = AnalysisContext()
-            context.contextualStrings[.general] = vocabulary
+            context.contextualStrings[.general] = Array(words.prefix(150))
             try await analyzer.setContext(context)
         }
         try await analyzer.prepareToAnalyze(in: format)

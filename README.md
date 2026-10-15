@@ -59,6 +59,19 @@ terms, one per line (or separated by commas). The speech engine listens for them
 after the rewrite Listen respells any match exactly as you wrote it (`swiftui` becomes
 `SwiftUI`). The list is never given to the model as instructions.
 
+### Use Screen to Improve Hearing
+
+On by default once Accessibility is allowed. When you start talking, Listen reads the
+text of the frontmost window on every display, so it works when the problem you're
+describing is on one screen and you're typing into another. From that text it keeps only
+distinctive words (identifiers like `AuthManager` and `token_expired`, file names like
+`auth.swift`, names and acronyms) and gives up to 100 of them to the speech engine as
+words to listen for. The text is never pasted, never given to the rewrite model, and
+not kept after the dictation. Password fields are skipped. Reading stops after a quarter
+of a second so it never delays you; the microphone is already running by then. Some apps
+(Chrome, some Electron apps) expose little text this way, and text inside images can't
+be read at all. Turn it off in the menu.
+
 ### Recent
 
 **Recent** in the menu holds your last 20 dictations, newest first. Each can be pasted
@@ -71,6 +84,15 @@ If Apple Intelligence is off, still getting ready, or not supported on your Mac,
 model fails or returns something that isn't a rewrite of what you said, Listen pastes the
 transcript instead, with the first letter capitalized. You never lose what you said. The
 menu says why the model isn't being used. Single-word dictations are pasted as heard.
+
+### Test Log
+
+**Test Log → Keep Test Log** (off by default) saves each dictation to
+`~/Library/Application Support/Listen/test-log.jsonl`, readable only by you: the app you
+were in, the style, what was heard, every rewrite attempt and why it was accepted or
+rejected, what was pasted, the screen words used, and timings. It's for tuning Listen:
+`swift run -c release ListenEval --log` replays it against the current instructions.
+**Delete Test Log** removes the file. Nothing else is written to disk.
 
 **Open at Login** is in the menu.
 
@@ -88,6 +110,7 @@ menu says why the model isn't being used. Single-word dictations are pasted as h
 make app   # build Listen.app
 make run   # build, install to /Applications, and launch
 make test  # run the tests
+swift run -c release ListenEval   # run the dictation fixtures through the real model
 ```
 
 You need Xcode 26 or later (Swift 6.2). The first time you dictate, macOS asks for the
@@ -101,12 +124,17 @@ Everything happens on your Mac. Listen has no accounts, analytics or tracking.
 - **Audio** goes straight from the microphone to Apple's on-device speech engine
   (SpeechAnalyzer). It is never recorded to a file, stored or sent anywhere.
 - **Transcripts and rewrites** are kept in memory only, for the Recent menu, and are
-  never written to disk. They are gone when Listen quits.
+  gone when Listen quits. The one exception is the Test Log, which is off unless you turn
+  it on.
+- **Screen text** (with Use Screen to Improve Hearing) is read on the Mac when you start
+  talking, reduced to a list of distinctive words for the speech engine, and dropped. It
+  is never stored (except in the Test Log, if on), pasted, or given to the rewrite model.
 - **The rewrite** uses Apple's on-device language model (Foundation Models). Nothing
   leaves the Mac.
-- **What's stored:** only preferences, in UserDefaults on this Mac: the style you picked
-  (if not Automatic), your vocabulary list, and whether the Accessibility prompt has
-  been shown once. Open at Login is a macOS Login Items setting, kept by macOS.
+- **What's stored:** preferences, in UserDefaults on this Mac: the style you picked (if
+  not Automatic), your vocabulary list, whether to use the screen, whether to keep the
+  Test Log, and whether the Accessibility prompt has been shown once. Plus the Test Log
+  file, only if you turn it on. Open at Login is a macOS Login Items setting, kept by macOS.
 
 ### Network
 
@@ -122,8 +150,9 @@ Listen itself makes no network requests. Two things are managed by macOS, not Li
 - **Microphone:** asked the first time you press the shortcut. Listen uses the
   microphone only while it's recording: while you hold the shortcut, or between the two
   taps. If you said no, the menu shows **Allow Microphone…**, which opens System Settings.
-- **Accessibility:** used for two things: reading the selected text in the front app for
-  Prompt style, and pasting with a synthesized ⌘V. macOS's prompt is shown once, the
+- **Accessibility:** used for three things: reading the selected text in the front app
+  for Prompt style, reading the frontmost window on each display for Use Screen to
+  Improve Hearing, and pasting with a synthesized ⌘V. macOS's prompt is shown once, the
   first time Listen can't paste; after that the menu offers **Allow Pasting
   (Accessibility)…**, which opens System Settings. Without it, the text is left on the
   clipboard for you to paste with ⌘V, and Prompt style attaches no selection.

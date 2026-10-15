@@ -6,8 +6,8 @@ let package = Package(
     // SpeechAnalyzer (transcription) and FoundationModels (rewriting) are both macOS 26+.
     platforms: [.macOS(.v26)],
     targets: [
-        // Pure logic (styles, prompts, cleanup of model output). No system calls, so it
-        // can be tested on its own.
+        // Styles, instructions, the on-device rewrite and the checks on its output. Shared
+        // by the app and the eval tool; the unit tests cover the parts that need no model.
         .target(
             name: "ListenKit",
             path: "Sources/ListenKit"
@@ -27,6 +27,13 @@ let package = Package(
                     "-Xlinker", "\(Context.packageDirectory)/Resources/Info.plist",
                 ])
             ]
+        ),
+        // Runs dictation fixtures (or the app's opt-in test log) through the real rewrite
+        // and checks the output: `swift run -c release ListenEval --help`.
+        .executableTarget(
+            name: "ListenEval",
+            dependencies: ["ListenKit"],
+            path: "Sources/ListenEval"
         ),
         .testTarget(
             name: "ListenKitTests",

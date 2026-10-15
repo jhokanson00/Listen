@@ -1,0 +1,100 @@
+import Foundation
+import FoundationModels
+
+/// One try at rewriting a transcript in a style, kept so a dictation can be reviewed
+/// later (in the opt-in test log and by the eval tool).
+public struct Attempt: Codable, Sendable {
+    public let style: Style
+    /// What the model returned, before tidying. nil if it threw.
+    public let reply: String?
+    public let accepted: Bool
+    public let error: String?
+    public let seconds: Double
+}
+
+public struct Rewrite: Sendable {
+    /// The text to paste.
+    public let text: String
+    public let attempts: [Attempt]
+    /// Why the model wasn't used at all, if it wasn't.
+    public let skipped: String?
+}
+
+/// Rewrites a transcript with Apple's on-device language model. Nothing leaves the Mac.
+public enum Rewriter {
+    /// nil when the model can be used; otherwise why not, in plain words.
+    public static var unavailableReason: String? {
+        switch SystemLanguageModel.default.availability {
+        case .available:
+            return nil
+        case .unavailable(.appleIntelligenceNotEnabled):
+            return "Turn on Apple Intelligence in System Settings to clean up dictation."
+        case .unavailable(.modelNotReady):
+            return "Apple Intelligence is still getting ready. Dictation is pasted as heard until then."
+        case .unavailable(.deviceNotEligible):
+            return "This Mac can't run Apple Intelligence, so dictation is pasted as heard."
+        case .unavailable:
+            return "Apple Intelligence isn't available, so dictation is pasted as heard."
+        }
+    }
+
+    /// The text to paste. A styled rewrite that changes what you meant is retried as
+    /// Clean, and if that fails too the transcript is used: you never lose what you said.
+    public static func rewrite(_ transcript: String, style: Style, vocabulary: [String]) async -> Rewrite {
+        var text = Output.basic(transcript, keepFillers: style == .raw)
+        var attempts: [Attempt] = []
+        var skipped: String?
+        if style == .raw {
+            skipped = "Raw style"
+        } else if let reason = unavailableReason {
+            skipped = reason
+        } else if transcript.split(separator: " ").count <= 1 {
+            skipped = "One word"
+        } else {
+            for attemptStyle in style == .clean ? [style] : [style, .clean] {
+                let attempt = await attemptRewrite(transcript, style: attemptStyle)
+                attempts.append(attempt.record)
+                if let written = attempt.text {
+                    text = written
+                    break
+                }
+            }
+        }
+        return Rewrite(text: Output.applyVocabulary(vocabulary, to: text), attempts: attempts, skipped: skipped)
+    }
+
+    private static func attemptRewrite(_ transcript: String, style: Style) async -> (text: String?, record: Attempt) {
+        let start = Date()
+        guard let session = makeSession(style) else {
+            return (nil, Attempt(style: style, reply: nil, accepted: false, error: "No instructions", seconds: 0))
+        }
+        // A rewrite is about as long as what was said; anything far longer is an answer
+        // that would be rejected anyway, so stop generating early.
+        let limit = transcript.split(separator: " ").count * 3 + 80
+        do {
+            let reply = try await session.respond(
+                to: Instructions.wrap(transcript),
+                options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: limit))
+            let text = Output.tidy(reply.content, transcript: transcript)
+            return (text, Attempt(style: style, reply: reply.content, accepted: text != nil, error: nil,
+                                  seconds: Date().timeIntervalSince(start)))
+        } catch {
+            return (nil, Attempt(style: style, reply: nil, accepted: false, error: String(describing: error),
+                                 seconds: Date().timeIntervalSince(start)))
+        }
+    }
+
+    private static func makeSession(_ style: Style) -> LanguageModelSession? {
+        guard let instructions = Instructions.forStyle(style) else { return nil }
+        // Permissive guardrails: this is a rewrite of the user's own words, which the
+        // default guardrails sometimes refuse for harmless text.
+        let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+        return LanguageModelSession(model: model, instructions: instructions)
+    }
+
+    /// Loads the model ahead of the first dictation so the first one is fast.
+    public static func prewarm() {
+        guard unavailableReason == nil else { return }
+        LanguageModelSession(model: SystemLanguageModel(guardrails: .permissiveContentTransformations)).prewarm()
+    }
+}

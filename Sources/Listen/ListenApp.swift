@@ -59,7 +59,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(styleMenu())
         menu.addItem(item("Vocabulary…", #selector(showVocabulary)))
+        let screen = item("Use Screen to Improve Hearing", #selector(toggleUseScreen))
+        screen.state = Settings.useScreen ? .on : .off
+        screen.toolTip = "Listens for unusual words shown in the front window on each display. Needs Accessibility. Nothing is kept."
+        menu.addItem(screen)
         menu.addItem(historyMenu())
+        menu.addItem(testLogMenu())
 
         menu.addItem(.separator())
         let login = item("Open at Login", #selector(toggleLaunchAtLogin))
@@ -109,6 +114,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return parent
     }
 
+    private func testLogMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: "Test Log", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        menu.addItem(info("Saves each dictation to a file on this Mac for tuning Listen."))
+        let keep = item("Keep Test Log", #selector(toggleTestLog))
+        keep.state = Settings.keepTestLog ? .on : .off
+        menu.addItem(keep)
+        let reveal = item("Show in Finder", #selector(revealTestLog))
+        reveal.isEnabled = TestLog.exists
+        menu.addItem(reveal)
+        let clear = item("Delete Test Log", #selector(clearTestLog))
+        clear.isEnabled = TestLog.exists
+        menu.addItem(clear)
+        parent.submenu = menu
+        return parent
+    }
+
     private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
@@ -153,6 +175,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openAccessibilitySettings() { Paster.openSettings() }
+
+    @objc private func toggleUseScreen() { Settings.useScreen.toggle() }
+
+    @objc private func toggleTestLog() { Settings.keepTestLog.toggle() }
+
+    @objc private func revealTestLog() { TestLog.reveal() }
+
+    @objc private func clearTestLog() { TestLog.clear() }
 
     @objc private func toggleLaunchAtLogin() { Settings.launchAtLogin.toggle() }
 

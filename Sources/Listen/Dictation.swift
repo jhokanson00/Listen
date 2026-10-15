@@ -27,6 +27,7 @@ final class Dictation {
     private var front = FrontApp(app: nil, selection: nil)
     private var style = Style.clean
     private var startTask: Task<Void, Error>?
+    private var screenHints: Task<[String], Never>?
     private var pressedAt = Date.distantPast
     private var keyDown = false
 
@@ -110,9 +111,12 @@ final class Dictation {
         keys.setCancelEnabled(true)
 
         let vocabulary = Settings.vocabulary
+        let hints: Task<[String], Never>? = Settings.useScreen
+            ? Task.detached(priority: .userInitiated) { ScreenReader.terms() } : nil
+        screenHints = hints
         startTask = Task {
             do {
-                try await listener.start(vocabulary: vocabulary)
+                try await listener.start(vocabulary: vocabulary, hints: hints)
             } catch {
                 await listener.cancel()
                 reset()
@@ -131,6 +135,7 @@ final class Dictation {
 
         Task {
             guard (try? await startTask?.value) != nil else { return }
+            let stoppedAt = Date()
             let heard: String
             do {
                 heard = try await listener.stop()
@@ -146,10 +151,24 @@ final class Dictation {
             }
 
             hud.model.live = heard
-            var written = await Rewriter.rewrite(heard, style: style, vocabulary: Settings.vocabulary)
+            let heardAt = Date()
+            let rewrite = await Rewriter.rewrite(heard, style: style, vocabulary: Settings.vocabulary)
+            let rewroteAt = Date()
+            var written = rewrite.text
             if style.attachesSelection { written = Output.attach(selection: front.selection, to: written) }
             history.insert(Entry(date: Date(), heard: heard, written: written, style: style), at: 0)
             history = Array(history.prefix(20))
+
+            if Settings.keepTestLog {
+                TestLog.append(TestLog.Record(
+                    date: Date(), app: front.bundleID, style: style, heard: heard, written: written,
+                    attempts: rewrite.attempts, skipped: rewrite.skipped,
+                    selectionAttached: style.attachesSelection && front.selection != nil,
+                    screenTerms: await screenHints?.value ?? [],
+                    recordingSeconds: stoppedAt.timeIntervalSince(pressedAt),
+                    transcribeSeconds: heardAt.timeIntervalSince(stoppedAt),
+                    rewriteSeconds: rewroteAt.timeIntervalSince(heardAt)))
+            }
 
             let pasted = await Paster.paste(written, into: front.app)
             reset()
