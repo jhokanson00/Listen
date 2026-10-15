@@ -145,9 +145,33 @@ import Testing
         #expect(Output.tidy("The meeting is on Tuesday.", transcript: "The meeting is on Monday. No. Wait. Tuesday.") != nil)
         #expect(Output.tidy("Set the limit to 60.", transcript: "Set the limit to 50, no, 60.") != nil)
         #expect(Output.tidy("The red one.", transcript: "the blue one, not that, the red one") != nil)
+        #expect(Output.tidy("Put it in the garage.", transcript: "Put it in the kitchen, no, in the garage.") != nil)
+        #expect(Output.tidy("Send it to the whole company.",
+                            transcript: "Send it to the design team, no, to the whole company.") != nil)
+        #expect(Output.tidy("Set the limit to 60.", transcript: "Set the limit to fifty, no, sixty.") != nil)
+        #expect(Output.tidy("Set the limit to sixty.", transcript: "Set the limit to fifty, no, sixty.") != nil)
+        #expect(Output.tidy("Let's meet on Friday.", transcript: "Let's meet on Thursday, no, wait, Friday.") != nil)
         // The value that was replaced, or a second negative, may not go with it.
         #expect(Output.tidy("Turn the alerts on.", transcript: "Turn the alerts on, no, off.") == nil)
         #expect(Output.tidy("I can come on Friday.", transcript: "I can't, I mean I can't come on Friday.") == nil)
+        #expect(Output.tidy("Put it in the kitchen.", transcript: "Put it in the kitchen, no, in the garage.") == nil)
+        #expect(Output.tidy("Send it to the design team.",
+                            transcript: "Send it to the design team, no, to the whole company.") == nil)
+        #expect(Output.tidy("Set the limit to 50.", transcript: "Set the limit to 50, no, 60.") == nil)
+        #expect(Output.tidy("Set the limit to fifty.", transcript: "Set the limit to fifty, no, sixty.") == nil)
+        #expect(Output.tidy("Turn the alerts off.", transcript: "Turn the alerts off, no, on.") == nil)
+    }
+
+    @Test func emphaticActuallyKeepsTheNegative() {
+        // "actually" with nothing taken back is emphasis: the negative is meant.
+        #expect(Output.tidy("I have, actually.", transcript: "I haven't, actually.") == nil)
+        #expect(Output.tidy("That's actually what I meant.", transcript: "That's not, actually, what I meant.") == nil)
+        #expect(Output.tidy("I actually think we need it.", transcript: "I don't, actually, think we need it.") == nil)
+        // Taken back by its own positive, the negative goes with the correction.
+        #expect(Output.tidy("I can make it on Friday.", transcript: "I can't, actually, I can make it on Friday.") != nil)
+        #expect(Output.tidy("It is ready to ship.", transcript: "It's not, I mean, it is ready to ship.") != nil)
+        #expect(Output.tidy("It is broken.", transcript: "It isn't, I mean, it is broken.") != nil)
+        #expect(Output.tidy("It is working.", transcript: "It's not, I mean, it is not working.") == nil)
     }
 
     @Test func realNegativesAreNotCorrections() {
@@ -178,6 +202,14 @@ import Testing
         #expect(Output.tidy("The deadline is Friday and you can be late.",
                             transcript: "The deadline is Thursday, sorry, not Thursday, Friday, and you can't be late.") == nil)
         #expect(Output.abandonedNegations("It shows all the clients, not the, just the mo, like not the active ones.") == 1)
+        // "her", "his", "to" and "of" can end a finished phrase, so the negative before them is meant.
+        #expect(Output.tidy("Call her, she's busy.", transcript: "Don't call her, she's busy.") == nil)
+        #expect(Output.tidy("I told her, she found out on her own.", transcript: "I didn't tell her, she found out on her own.") == nil)
+        #expect(Output.tidy("I want to, but I will.", transcript: "I don't want to, but I will.") == nil)
+        #expect(Output.tidy("We're going to, the budget is gone.", transcript: "We're not going to, the budget is gone.") == nil)
+        #expect(Output.tidy("You need to, it's fine.", transcript: "You don't need to, it's fine.") == nil)
+        #expect(Output.tidy("It's his, it's mine.", transcript: "It's not his, it's mine.") == nil)
+        #expect(Output.abandonedNegations("I don't want the, I want a new one.") == 1)
     }
 
     @Test func countsEveryKindOfNegative() {
@@ -214,6 +246,15 @@ import Testing
         #expect(Output.tidy("What time does the store close?", transcript: "what time does the store close") != nil)
         #expect(Output.tidy("I was going to ask, do you know if the store is open on Sundays?",
                             transcript: "I was going to ask, do you know if the store is open on Sundays.") != nil)
+        // "how" and "what kind of" questions, spelled-out contractions and can/could.
+        #expect(Output.tidy("How hard would it be to add dark mode?", transcript: "How hard would it be to add dark mode.") != nil)
+        #expect(Output.tidy("How big is the file?", transcript: "How big is the file.") != nil)
+        #expect(Output.tidy("What kind of tests do we need?", transcript: "What kind of tests do we need.") != nil)
+        #expect(Output.tidy("What's the status?", transcript: "What is the status.") != nil)
+        #expect(Output.tidy("Could you check the logs?", transcript: "Can you check the logs.") != nil)
+        #expect(Output.tidy("Do the tests pass on main?", transcript: "Do the tests pass on main.") != nil)
+        #expect(Output.tidy("Have the builds finished?", transcript: "Have the builds finished.") != nil)
+        #expect(Output.tidy("Does it work on Safari?", transcript: "Does it work on Safari.") != nil)
     }
 
     @Test func questionMarkOnlyWhereAQuestionWasWorded() {
@@ -226,6 +267,15 @@ import Testing
                             transcript: "When I use Listen for the first time, I need to see what happens. I'm just trying to think if I have any instructions for you, but I don't think I do.") == nil)
         // One question-worded sentence covers one "?".
         #expect(Output.tidy("Is it ready? Is it tested?", transcript: "Is it ready. It is tested.") == nil)
+        // Instructions that open like a question stay instructions.
+        #expect(Output.tidy("Do it now?", transcript: "Do it now.") == nil)
+        #expect(Output.tidy("Do not change the API?", transcript: "Do not change the API.") == nil)
+        #expect(Output.tidy("Have a look at the logs?", transcript: "Have a look at the logs.") == nil)
+        #expect(Output.tidy("Do the migration first?", transcript: "Do the migration first.") == nil)
+        #expect(Output.tidy("If it fails, do it again?", transcript: "If it fails, do it again.") == nil)
+        #expect(Output.tidy("Have the team review it?", transcript: "Have the team review it.") == nil)
+        #expect(Output.tidy("What we need is more tests?", transcript: "What we need is more tests.") == nil)
+        #expect(Output.tidy("How we do it matters?", transcript: "How we do it matters.") == nil)
     }
 
     @Test func splitsSpokenNumbers() {
@@ -315,6 +365,11 @@ import Testing
         #expect(Output.sentenceCase("macOS works, e.g. on my iMac") == "macOS works, e.g. on my iMac")
         #expect(Output.sentenceCase("at 3 p.m. tomorrow") == "At 3 p.m. tomorrow")
         #expect(Output.sentenceCase("done.\" next") == "Done.\" Next")
+        // A file name or domain at the end of a sentence still ends it.
+        #expect(Output.sentenceCase("fix auth.swift. then retry") == "Fix auth.swift. Then retry")
+        #expect(Output.sentenceCase("open example.com. it loads") == "Open example.com. It loads")
+        #expect(Output.sentenceCase("we met in the U.S. last year") == "We met in the U.S. last year")
+        #expect(Output.sentenceCase("her Ph.D. thesis is long") == "Her Ph.D. thesis is long")
         // Text the model wrote keeps its own start.
         #expect(Output.sentenceCase("npm install fails. then retry", capitalizingFirst: false) == "npm install fails. Then retry")
         #expect(Output.basic("iOS crashes on launch") == "iOS crashes on launch")
@@ -345,6 +400,17 @@ import Testing
 
     @Test func rejectsInventedNames() {
         #expect(Output.tidy("Hi Tom,\n\nOkay, that sounds great.", transcript: "Okay, that sounds great.") == nil)
+        // A name on its own line, as a sign-off or greeting, must have been said.
+        let said = "thanks for the update the numbers look fine so go ahead"
+        #expect(Output.tidy("Thanks for the update. The numbers look fine, so go ahead.\n\nBest,\nJacob", transcript: said) == nil)
+        #expect(Output.tidy("Thanks for the update. The numbers look fine, so go ahead.\n\nThanks,\nTom", transcript: said) == nil)
+        #expect(Output.tidy("Tom,\n\nThanks for the update. The numbers look fine, so go ahead.", transcript: said) == nil)
+        #expect(Output.inventedNames(in: "Hi Sarah,\n\nTom sent the numbers.", transcript: "hi sarah someone sent the numbers") == ["Tom"])
+        // Said, they stand, and so does a sign-off word the speaker didn't say.
+        #expect(Output.tidy("Hi Tom,\n\nThe numbers look good, so let's go ahead.\n\nBest,\nJacob",
+                            transcript: "hi tom the numbers look good so let's go ahead best jacob") != nil)
+        #expect(Output.tidy("The numbers look good, so let's go ahead.\n\nCheers,\nJacob",
+                            transcript: "the numbers look good so let's go ahead thanks jacob") != nil)
         #expect(Output.tidy("Thanks, Sarah. The plan works.", transcript: "thanks sarah the plan works") != nil)
         #expect(Output.tidy("I think the Swift build works.", transcript: "I think the swift build works") != nil)
         #expect(Style.automatic(forBundleID: "com.dearnode.orbit") == .clean)

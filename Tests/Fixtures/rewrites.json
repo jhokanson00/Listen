@@ -891,5 +891,59 @@
       "not that hard"
     ],
     "notes": "'not that hard' is a real negative, not the correction phrase 'not that'."
+  },
+  {
+    "id": "negation-meant-before-to",
+    "style": "clean",
+    "said": "I don't want to, but I will.",
+    "mustContain": [
+      "don't want to | do not want to"
+    ],
+    "notes": "A negative before 'to' and a pause ends a finished phrase; it is meant, not a cut-off fragment."
+  },
+  {
+    "id": "correction-bare-no-place",
+    "style": "clean",
+    "said": "Put the boxes in the kitchen, no, in the garage.",
+    "mustContain": [
+      "garage"
+    ],
+    "mustNotContain": [
+      "kitchen"
+    ],
+    "notes": "A bare 'no' correction keeps the replacement ('garage'), not the place it replaced; 'in the' before it is skipped."
+  },
+  {
+    "id": "question-how-hard",
+    "style": "prompt",
+    "said": "How hard would it be to add dark mode to the settings page.",
+    "mustContain": [
+      "dark mode",
+      "settings"
+    ],
+    "notes": "'How hard would…' is worded as a question, so the '?' the speech engine left off may be added."
+  },
+  {
+    "id": "question-what-kind",
+    "style": "clean",
+    "said": "What kind of tests do we need for the parser.",
+    "mustContain": [
+      "tests",
+      "parser"
+    ],
+    "notes": "'What kind of tests do we…' is worded as a question even though its verb comes fifth."
+  },
+  {
+    "id": "email-no-invented-sign-off",
+    "style": "email",
+    "said": "thanks for the update the numbers look fine so go ahead",
+    "mustContain": [
+      "numbers look fine"
+    ],
+    "mustNotContain": [
+      "jacob",
+      "tom"
+    ],
+    "notes": "No name was spoken, so a sign-off or greeting name copied from the Email example ('Best,\\nJacob') is invented."
   }
 ]
