@@ -36,6 +36,10 @@ final class Dictation {
     /// Stopping a cancelled dictation's microphone; the next one waits for it.
     private var cleanup: Task<Void, Never>?
     private var screenHints: Task<[String], Never>?
+    /// The request to Claude while Listen waits for it, so Esc can skip it.
+    private var claudeRequest: Task<ClaudeAttempt, Never>?
+    /// The key problem you were last told about, so the notice shows once, not every time.
+    private var toldAboutKey: ClaudeKeyCache.State?
     /// Where Listen last pasted, for spacing in fields that don't expose their text.
     private var lastPaste: (field: AXUIElement, text: String, date: Date)?
     private var pressedAt = Date.distantPast
@@ -193,7 +197,7 @@ final class Dictation {
                     media: media.lastDecision,
                     engine: draft.engine,
                     claudeSeconds: draft.claude?.seconds,
-                    claudeFallback: draft.claude?.failure?.reason,
+                    claudeFallback: (draft.claude?.failure ?? draft.keyProblem)?.reason,
                     claudeReply: draft.claude?.reply,
                     suggestions: draft.suggestions))
             }
@@ -203,7 +207,7 @@ final class Dictation {
             if !pasted {
                 Settings.askForAccessibilityOnce()
                 hud.notice("Copied. Press ⌘V to paste. Allow Listen in Accessibility settings and it will paste for you.", for: .seconds(6))
-            } else if let notice = Self.notice(for: draft.claude?.failure) {
+            } else if let notice = draft.notice {
                 hud.notice(notice, for: .seconds(5))
             } else {
                 hud.hide()
@@ -220,39 +224,82 @@ final class Dictation {
         var skipped: String?
         /// The request to Claude, when one was made.
         var claude: ClaudeAttempt?
+        /// Why no request was made although Use Claude for Prompts is on: the API key
+        /// wasn't available.
+        var keyProblem: ClaudeFailure?
+        /// What to tell you after pasting, if anything.
+        var notice: String?
 
         var engine: String {
             guard let claude, claude.failure == nil else { return "on-device" }
-            return "claude:\(claude.model.rawValue)"
+            return claude.engine
         }
     }
 
-    /// Prompt style goes to Claude when Use Claude for Prompts is on and a key is saved.
-    /// Every other style, a single word, and any Claude failure use the on-device rewrite.
+    /// Prompt style goes to Claude when Use Claude for Prompts is on and its key is in
+    /// memory. Every other style, a single word, and any Claude failure use the on-device
+    /// rewrite.
     private func write(_ heard: String) async -> Draft {
         let vocabulary = Settings.vocabulary
-        guard style == .prompt, Settings.useClaude, heard.split(separator: " ").count > 1,
-              let key = Keychain.read() else {
-            let rewrite = await Rewriter.rewrite(heard, style: style, vocabulary: vocabulary)
-            return Draft(text: rewrite.text, attempts: rewrite.attempts, skipped: rewrite.skipped)
+        guard style == .prompt, Settings.useClaude, heard.split(separator: " ").count > 1 else {
+            return await writeOnDevice(heard, vocabulary: vocabulary)
         }
+        // The key comes from memory, never straight from the keychain: a keychain read can
+        // wait on a macOS prompt, and this runs on the main thread with music paused.
+        let key: String
+        switch Keychain.cache.key {
+        case .success(let saved):
+            key = saved
+            toldAboutKey = nil
+        case .failure(let problem):
+            if Keychain.cache.state == .off { Keychain.cache.load() }  // For next time.
+            var draft = await writeOnDevice(heard, vocabulary: vocabulary)
+            draft.keyProblem = problem
+            draft.notice = keyNotice()
+            return draft
+        }
+
         hud.model.withClaude = true
         // The on-device rewrite runs alongside, so when Claude fails or is slow its text is
         // ready and the fallback costs no extra wait. It's dropped when Claude succeeds.
         let onDevice = Task { await Rewriter.rewrite(heard, style: .prompt, vocabulary: vocabulary) }
-        let claude = await ClaudeRewriter.rewrite(heard, key: key, model: Settings.claudeModel,
-                                                  suggestContext: Settings.claudeSuggestContext,
-                                                  vocabulary: vocabulary)
+        let model = Settings.claudeModel, suggest = Settings.claudeSuggestContext
+        let request = Task {
+            await ClaudeRewriter.rewrite(heard, key: key, model: model, suggestContext: suggest, vocabulary: vocabulary)
+        }
+        // A long prompt can take Claude a while: Esc stops waiting and pastes the on-device
+        // rewrite, which is usually ready by then.
+        claudeRequest = request
+        keys.setCancelEnabled(true)
+        let claude = await request.value
+        claudeRequest = nil
+        keys.setCancelEnabled(false)
         if case .success(let reply) = claude.result {
             onDevice.cancel()
             return Draft(text: reply.message, suggestions: reply.suggestions, claude: claude)
         }
         let rewrite = await onDevice.value
-        return Draft(text: rewrite.text, attempts: rewrite.attempts, skipped: rewrite.skipped, claude: claude)
+        return Draft(text: rewrite.text, attempts: rewrite.attempts, skipped: rewrite.skipped, claude: claude,
+                     notice: Self.notice(for: claude.failure))
+    }
+
+    private func writeOnDevice(_ heard: String, vocabulary: [String]) async -> Draft {
+        let rewrite = await Rewriter.rewrite(heard, style: style, vocabulary: vocabulary)
+        return Draft(text: rewrite.text, attempts: rewrite.attempts, skipped: rewrite.skipped)
+    }
+
+    /// Says once that the keychain wouldn't give the key, until that changes. A missing key
+    /// isn't news (the menu already shows Use Claude for Prompts greyed out), and while the
+    /// key is still being read macOS is likely showing its own prompt.
+    private func keyNotice() -> String? {
+        let state = Keychain.cache.state
+        guard case .failed(.unreadable) = state, state != toldAboutKey else { return nil }
+        toldAboutKey = state
+        return "Couldn't read your Claude API key from the keychain, so this was written on this Mac. Save the key again under Claude… in the menu."
     }
 
     /// What to tell you when Claude couldn't be used for a reason that won't fix itself.
-    /// Busy, rate-limited, offline, slow or declined requests fall back silently.
+    /// Busy, rate-limited, offline, slow, skipped or declined requests fall back silently.
     private static func notice(for failure: ClaudeFailure?) -> String? {
         switch failure {
         case .rejectedKey?: "Claude rejected the API key. Check it under Claude… in the menu."
@@ -284,6 +331,12 @@ final class Dictation {
     }
 
     private func cancel() {
+        // Esc while Claude writes a prompt: stop waiting and paste the on-device rewrite.
+        if state == .finishing, let claudeRequest {
+            claudeRequest.cancel()
+            hud.model.withClaude = false
+            return
+        }
         guard state == .recording else { return }
         let start = startTask
         // A new number, so the cancelled start can't reset or show an error afterwards, and

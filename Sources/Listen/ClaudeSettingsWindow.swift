@@ -114,6 +114,8 @@ private struct ClaudeSettingsView: View {
             status = "Couldn't save the key: \(Keychain.message(for: result))"
             return
         }
+        // Dictations use the new key from now on, without reading it back.
+        if Settings.useClaude { Keychain.cache.use(typed) }
         draft = ""
         hasKey = true
         status = Settings.useClaude
@@ -124,6 +126,7 @@ private struct ClaudeSettingsView: View {
     private func remove() {
         let result = Keychain.remove()
         Settings.useClaude = false
+        Keychain.cache.clear()
         hasKey = Keychain.hasKey
         status = result == errSecSuccess
             ? "Key removed. Use Claude for Prompts is off."
@@ -133,18 +136,34 @@ private struct ClaudeSettingsView: View {
     /// Checks the key being typed, or else the saved one, with one tiny request.
     private func check() {
         let unsaved = !typed.isEmpty
-        guard let key = unsaved ? typed : Keychain.read() else {
-            status = "Couldn't read the saved key from your keychain."
-            return
-        }
+        let typed = self.typed
         checking = true
         status = "Checking…"
         let model = self.model
         Task {
+            let key: String
+            if unsaved {
+                key = typed
+            } else {
+                // Off the main thread: the read can wait on a macOS keychain prompt.
+                switch await Task.detached(priority: .userInitiated, operation: { Keychain.read() }).value {
+                case .success(let saved):
+                    key = saved
+                case .failure(let problem):
+                    checking = false
+                    status = switch problem {
+                    case .missing: "No key is saved."
+                    case .unreadable(let why): "Couldn't read the saved key from your keychain: \(why)"
+                    }
+                    return
+                }
+            }
             let result = await ClaudeRewriter.checkKey(key, model: model)
             checking = false
             switch result {
             case .works:
+                // A saved key that reads fine now also fixes one dictations couldn't read.
+                if !unsaved, Settings.useClaude { Keychain.cache.use(key) }
                 status = "The key works with \(model.title)." + (unsaved ? " Press Save to keep it." : "")
             case .rejected:
                 status = "Anthropic rejected this key. Check that it was copied whole and hasn't been revoked."

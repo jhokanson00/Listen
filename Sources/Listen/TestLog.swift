@@ -22,11 +22,13 @@ enum TestLog {
         let rewriteSeconds: Double
         /// What Pause Music While Listening saw and did.
         let media: String
-        /// What wrote the text: "claude:<model>" or "on-device".
+        /// What wrote the text: "on-device", or "claude:<model>" naming the model that
+        /// answered, with "(fallback from <model>)" when it wasn't the one asked for.
         let engine: String
         /// How long Claude took, when it was asked (Use Claude for Prompts).
         let claudeSeconds: Double?
-        /// Why Claude's text wasn't used, when it was asked.
+        /// Why Claude's text wasn't used, when Use Claude for Prompts was on: including no
+        /// request at all because the API key couldn't be read.
         let claudeFallback: String?
         /// Claude's reply before the checks. Never the API key, which stays in the Keychain.
         let claudeReply: String?

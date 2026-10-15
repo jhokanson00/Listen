@@ -25,6 +25,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         updateIcon()
         dictation.onStateChange = { [weak self] in self?.updateIcon() }
         dictation.prepare()
+        // Read the API key now, in the background, so the first prompt doesn't wait for the
+        // keychain (or for its prompt, if macOS shows one).
+        if Settings.useClaude { Keychain.cache.load() }
     }
 
     private func updateIcon() {
@@ -170,7 +173,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc private func showClaudeSettings() { claudeWindow.show() }
 
-    @objc private func toggleUseClaude() { Settings.useClaude.toggle() }
+    /// Reads the key in the background when turned on, so any keychain prompt appears now
+    /// rather than in the middle of a dictation, and forgets it when turned off.
+    @objc private func toggleUseClaude() {
+        Settings.useClaude.toggle()
+        if Settings.useClaude { Keychain.cache.load() } else { Keychain.cache.clear() }
+    }
 
     @objc private func pasteEntry(_ sender: NSMenuItem) {
         guard dictation.history.indices.contains(sender.tag) else { return }
