@@ -44,7 +44,10 @@ public enum Output {
         // a question mark that wasn't spoken means a statement was turned into a question.
         // An embedded question may become an indirect one: "I'm wondering, are we…?" →
         // "I'm wondering if we…".
-        if transcript.contains("?") != text.contains("?"), !isIndirectQuestion(text, from: transcript) { return nil }
+        if transcript.contains("?") != text.contains("?"), !isIndirectQuestion(text, from: transcript),
+           !(text.contains("?") && soundsLikeQuestion(transcript)) { return nil }
+        // Content copied from the instructions' examples instead of what was said.
+        if borrowedFromExamples(text, transcript: transcript).count >= 2 { return nil }
         // A name or greeting that was never said ("Hi Tom," from an example) is invented.
         if !inventedNames(in: text, transcript: transcript).isEmpty { return nil }
         // Every number that was said must survive, unless the speaker corrected one away
@@ -93,6 +96,26 @@ public enum Output {
             invented.append(word)
         }
         return invented
+    }
+
+    /// Content words in a rewrite that the speaker never said but the worked examples
+    /// contain ("weekly", "monthly"): the model copying an example.
+    static func borrowedFromExamples(_ text: String, transcript: String) -> [String] {
+        let said = Set(contentWords(transcript))
+        let examples = Set(Instructions.exampleWords.map(stem))
+        return Set(contentWords(text)).filter { !said.contains($0) && examples.contains($0) && $0.count >= 4 }.sorted()
+    }
+
+    /// Whether a sentence in the transcript is worded as a question even though the speech
+    /// engine ended it with a period ("Is having the credential there the right place.").
+    static func soundsLikeQuestion(_ transcript: String) -> Bool {
+        let starters: Set<String> = ["is", "are", "was", "were", "do", "does", "did", "can", "could", "should",
+                                     "would", "will", "have", "has", "what", "why", "how", "where", "when", "who",
+                                     "which", "isn't", "aren't", "don't", "doesn't", "shouldn't", "can't"]
+        return transcript.split(whereSeparator: { ".!?\n".contains($0) }).contains { sentence in
+            let first = sentence.split(separator: " ").first.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+            return first.map(starters.contains) ?? false
+        }
     }
 
     /// Whether a rewrite turned a spoken question into an indirect one ("I'm wondering, are
@@ -201,7 +224,7 @@ public enum Output {
             .map(stem)
     }
 
-    private static func stem(_ word: String) -> String {
+    static func stem(_ word: String) -> String {
         for suffix in ["ing", "ed", "es", "s", "e"] where word.hasSuffix(suffix) && word.count - suffix.count >= 2 {
             return String(word.dropLast(suffix.count))
         }

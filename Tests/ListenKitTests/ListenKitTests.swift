@@ -137,6 +137,18 @@ import Testing
         #expect(Output.sentenceCase("Should it change? yes, to that. e") == "Should it change? Yes, to that. E")
     }
 
+    @Test func rejectsCopiedExampleContent() {
+        let said = "I put this in as a default because it's what worked for me. But I might invoice hourly and another coach might invoice by package."
+        #expect(Output.tidy("I put this in as a default because it's what worked for me. But my neighbor grows beans and tomatoes.", transcript: said) == nil)
+        #expect(Output.tidy("I put this in as a default because it worked for me. But I might invoice hourly and another coach by package.", transcript: said) != nil)
+    }
+
+    @Test func allowsQuestionMarkOnQuestionWording() {
+        #expect(Output.tidy("Is the ICF credential in General settings the right place for it? Maybe it is.",
+                            transcript: "Is the ICF credential in general settings the right place for it. Maybe it is.") != nil)
+        #expect(Output.tidy("Is the server down?", transcript: "I wonder if the server is down.") == nil)
+    }
+
     @Test func splitsSpokenNumbers() {
         let said = "To answer your question, number one, should it change? Yes, to that for number two. No, hourly is enough, and for number three, let's do one count."
         let numbered = Output.numberedItems(said)

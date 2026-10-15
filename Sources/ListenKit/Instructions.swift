@@ -68,12 +68,10 @@ public enum Instructions {
         The upload fails when the file name has spaces. Can you fix that?
         <transcript>add a dark mode toggle to the menu</transcript>
         Add a dark mode toggle to the menu.
-        <transcript>in the reports section of the settings, uh, general, I set this up as a default \
-        because it suited me. but some people report weekly and others monthly, so we need \
-        to rethink this</transcript>
-        In the General section of Settings, under Reports, I set this up as a default \
-        because it suited me. But some people report weekly and others monthly, so we need \
-        to rethink it.
+        <transcript>in the garden page of the app, uh, under seeds, I picked tomatoes as the default \
+        because I grow them. but my neighbor grows beans, so we need to rethink this</transcript>
+        On the Garden page of the app, under Seeds, I picked tomatoes as the default \
+        because I grow them. But my neighbor grows beans, so we need to rethink this.
         <transcript>the search shows every order, not the, just the ope, like not only the open ones</transcript>
         The search shows every order, not only the open ones.
         <transcript>Run the tests. After you've. Updated the. Dependencies.</transcript>
@@ -149,6 +147,16 @@ public enum Instructions {
         }
         return shared + "\n\n" + specific
     }
+
+    /// Every word in the worked examples, so a rewrite that copies an example's content
+    /// instead of the speaker's can be caught.
+    public static let exampleWords: Set<String> = {
+        // Only the examples: the text after "Example" in each style's instructions.
+        let examples = Style.allCases.compactMap { forStyle($0) }.compactMap { text in
+            text.range(of: "Example").map { String(text[$0.lowerBound...]) }
+        }
+        return Set(examples.joined(separator: " ").lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+    }()
 
     /// The user message for the model.
     public static func wrap(_ transcript: String) -> String {
