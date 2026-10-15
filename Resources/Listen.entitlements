@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The hardened runtime (needed for notarization) blocks the microphone unless the
+	     app asks for it here. Listen records only while its shortcut is held.
+	     Accessibility (reading the selection, pasting) needs no entitlement outside the
+	     App Sandbox; macOS asks the user for it separately. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
+</plist>

@@ -1,0 +1,160 @@
+import AppKit
+import ListenKit
+
+@main
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+
+    private let dictation = Dictation()
+    private let vocabularyWindow = VocabularyWindow()
+    private var statusItem: NSStatusItem!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+        updateIcon()
+        dictation.onStateChange = { [weak self] in self?.updateIcon() }
+        dictation.prepare()
+    }
+
+    private func updateIcon() {
+        let name = dictation.state == .idle ? "waveform" : "waveform.badge.mic"
+        statusItem.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Listen")
+    }
+
+    // MARK: Menu (rebuilt each time it opens, so it always shows current state)
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let refused = dictation.refusedShortcuts
+        menu.addItem(info(refused.contains(.talk)
+            ? "⌥Space is used by another app"
+            : "Hold ⌥Space to talk, or tap to start and stop"))
+        menu.addItem(info(refused.contains(.talkPrompt)
+            ? "⌥⇧Space is used by another app"
+            : "⌥⇧Space always writes a prompt"))
+
+        if !Listener.microphoneAllowed {
+            menu.addItem(.separator())
+            menu.addItem(item("Allow Microphone…", #selector(openMicrophoneSettings)))
+        }
+        if !Paster.allowed {
+            if Listener.microphoneAllowed { menu.addItem(.separator()) }
+            menu.addItem(item("Allow Pasting (Accessibility)…", #selector(openAccessibilitySettings)))
+        }
+        if let reason = Rewriter.unavailableReason {
+            menu.addItem(info(reason))
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(styleMenu())
+        menu.addItem(item("Vocabulary…", #selector(showVocabulary)))
+        menu.addItem(historyMenu())
+
+        menu.addItem(.separator())
+        let login = item("Open at Login", #selector(toggleLaunchAtLogin))
+        login.state = Settings.launchAtLogin ? .on : .off
+        menu.addItem(login)
+        menu.addItem(item("Quit Listen", #selector(quit), key: "q"))
+    }
+
+    private func styleMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: "Style", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        let auto = item("Automatic (by app)", #selector(chooseStyle(_:)))
+        auto.state = Settings.styleOverride == nil ? .on : .off
+        menu.addItem(auto)
+        menu.addItem(.separator())
+        for style in Style.allCases {
+            let entry = item(style.title, #selector(chooseStyle(_:)))
+            entry.representedObject = style.rawValue
+            entry.state = Settings.styleOverride == style ? .on : .off
+            menu.addItem(entry)
+        }
+        parent.submenu = menu
+        return parent
+    }
+
+    private func historyMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        if dictation.history.isEmpty {
+            menu.addItem(info("Nothing yet. Recent dictations are kept until Listen quits."))
+        }
+        for (index, entry) in dictation.history.enumerated() {
+            let line = entry.written.replacingOccurrences(of: "\n", with: " ")
+            let row = NSMenuItem(title: line.count > 60 ? line.prefix(60) + "…" : line, action: nil, keyEquivalent: "")
+            let actions = NSMenu()
+            for (title, selector) in [("Paste", #selector(pasteEntry(_:))),
+                                      ("Copy", #selector(copyEntry(_:))),
+                                      ("Copy What You Said", #selector(copyHeard(_:)))] {
+                let action = item(title, selector)
+                action.tag = index
+                actions.addItem(action)
+            }
+            row.submenu = actions
+            menu.addItem(row)
+        }
+        parent.submenu = menu
+        return parent
+    }
+
+    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    private func info(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
+
+    // MARK: Actions
+
+    @objc private func chooseStyle(_ sender: NSMenuItem) {
+        Settings.styleOverride = (sender.representedObject as? String).flatMap(Style.init(rawValue:))
+    }
+
+    @objc private func showVocabulary() { vocabularyWindow.show() }
+
+    @objc private func pasteEntry(_ sender: NSMenuItem) {
+        guard dictation.history.indices.contains(sender.tag) else { return }
+        dictation.paste(dictation.history[sender.tag])
+    }
+
+    @objc private func copyEntry(_ sender: NSMenuItem) {
+        guard dictation.history.indices.contains(sender.tag) else { return }
+        dictation.copy(dictation.history[sender.tag].written)
+    }
+
+    @objc private func copyHeard(_ sender: NSMenuItem) {
+        guard dictation.history.indices.contains(sender.tag) else { return }
+        dictation.copy(dictation.history[sender.tag].heard)
+    }
+
+    @objc private func openMicrophoneSettings() {
+        Task {
+            if await !Listener.requestMicrophone() {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+            }
+        }
+    }
+
+    @objc private func openAccessibilitySettings() { Paster.openSettings() }
+
+    @objc private func toggleLaunchAtLogin() { Settings.launchAtLogin.toggle() }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+}

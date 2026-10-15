@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Listen doesn't work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting!
+        **Please don't attach screenshots, recordings or dictated text that show private information.** Issues are public. If you need to show what Listen wrote, use a made-up test phrase.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you expected, and what happened instead. Include the style (Automatic, Raw, Clean, Message, Email or Prompt) and the app you were dictating into.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Click into …
+        2. Hold ⌥Space and say "…"
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: Listen version
+      placeholder: "0.1.0 (1)"
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      placeholder: "26.1 (25B78)"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac model and chip
+      placeholder: "MacBook Air (M3, 2024)"
+    validations:
+      required: true
+  - type: input
+    id: microphone
+    attributes:
+      label: Microphone
+      placeholder: "Built-in, AirPods Pro, USB headset, …"
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Whether Apple Intelligence is on, your language, other apps that use ⌥Space, or clipboard managers.

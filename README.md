@@ -1,0 +1,187 @@
+# Listen
+
+Voice to text for the Mac, done entirely on the Mac. Hold a shortcut, talk, let go, and
+what you said is pasted into the app you're using, cleaned up by Apple's on-device model.
+It lives in the menu bar as a waveform; there's no Dock icon.
+
+## Using it
+
+- **Hold ⌥Space** to talk, and let go to paste.
+- **Or tap ⌥Space** to start, and tap it again to stop and paste.
+- **⌥⇧Space** works the same way but always writes a prompt (see Styles).
+- **Esc** cancels while you're talking. Listen takes Esc only while it's recording.
+
+A small pill near the bottom of the screen shows what it's hearing as you talk. It never
+takes focus, so the text goes back into the app you were in. If another app already uses
+one of the shortcuts, the menu says so.
+
+### Styles
+
+Your words are transcribed, then rewritten in one of five styles:
+
+- **Raw:** what the speech engine heard, with only the first letter capitalized. No model.
+- **Clean:** filler words, stutters and false starts removed; punctuation fixed; your
+  words, tone and order kept.
+- **Message:** clean, short and casual, for chat. No greeting or sign-off unless you said one.
+- **Email:** clean, in short paragraphs, keeping any greeting or sign-off you said. No
+  subject line.
+- **Prompt:** restructured into a clear request for an AI assistant or coding agent: what
+  you want first, then any further details as bullet points. Bullets made of words you
+  never said are dropped. It doesn't answer or carry out the request.
+
+In every style except Raw, when you correct yourself ("no wait", "actually", "scratch
+that"), only the corrected version is kept, and names, numbers and technical terms are
+kept exactly.
+
+**Automatic (by app)** is the default: Listen picks a style from the app in front when you
+start talking.
+
+- **Prompt** in AI apps, code editors and terminals: Claude, ChatGPT, Codex, Perplexity,
+  Cursor, Windsurf, VS Code, Xcode, Zed, Terminal, iTerm2, Ghostty, Warp, WezTerm, kitty
+  and Hyper.
+- **Message** in chat apps: Slack, Messages, WhatsApp, Discord, Signal, Telegram and
+  Microsoft Teams.
+- **Email** in mail apps: Mail, Outlook, Spark and Superhuman.
+- **Clean** everywhere else.
+
+To use one style everywhere, pick it under **Style** in the menu.
+
+**Prompt and selected text.** In Prompt style, whatever text you have selected in the
+front app when you start talking is attached below the prompt, verbatim, in a fenced
+block (` ``` `, or `~~~~` if the selection itself contains ` ``` `). The model never sees
+or changes it, so an error message or a piece of code arrives exactly as it was. Reading
+the selection needs the Accessibility permission.
+
+### Vocabulary
+
+**Vocabulary…** in the menu opens a window for names, product names, jargon and code
+terms, one per line (or separated by commas). The speech engine listens for them, and
+after the rewrite Listen respells any match exactly as you wrote it (`swiftui` becomes
+`SwiftUI`). The list is never given to the model as instructions.
+
+### Recent
+
+**Recent** in the menu holds your last 20 dictations, newest first. Each can be pasted
+again, copied, or copied as you originally said it, before the rewrite. They are kept in
+memory only and are gone when Listen quits.
+
+### When Apple Intelligence isn't available
+
+If Apple Intelligence is off, still getting ready, or not supported on your Mac, or the
+model fails or returns something that isn't a rewrite of what you said, Listen pastes the
+transcript instead, with the first letter capitalized. You never lose what you said. The
+menu says why the model isn't being used. Single-word dictations are pasted as heard.
+
+**Open at Login** is in the menu.
+
+## Requirements
+
+- macOS 26 or later.
+- An Apple silicon Mac with Apple Intelligence turned on, for the rewrite. Without it,
+  Listen still transcribes and pastes what you said.
+- A language supported by Apple's on-device transcription. If yours isn't, Listen uses
+  US English.
+
+## Building from source
+
+```bash
+make app   # build Listen.app
+make run   # build, install to /Applications, and launch
+make test  # run the tests
+```
+
+You need Xcode 26 or later (Swift 6.2). The first time you dictate, macOS asks for the
+microphone. If Apple's speech model for your language isn't on the Mac yet, macOS
+downloads it the first time Listen starts.
+
+## Privacy
+
+Everything happens on your Mac. Listen has no accounts, analytics or tracking.
+
+- **Audio** goes straight from the microphone to Apple's on-device speech engine
+  (SpeechAnalyzer). It is never recorded to a file, stored or sent anywhere.
+- **Transcripts and rewrites** are kept in memory only, for the Recent menu, and are
+  never written to disk. They are gone when Listen quits.
+- **The rewrite** uses Apple's on-device language model (Foundation Models). Nothing
+  leaves the Mac.
+- **What's stored:** only preferences, in UserDefaults on this Mac: the style you picked
+  (if not Automatic), your vocabulary list, and whether the Accessibility prompt has
+  been shown once. Open at Login is a macOS Login Items setting, kept by macOS.
+
+### Network
+
+Listen itself makes no network requests. Two things are managed by macOS, not Listen:
+
+- The first time Listen starts, if Apple's speech model for your language isn't on the
+  Mac, macOS downloads it from Apple (through AssetInventory). Listen shows a notice
+  while this happens.
+- Apple Intelligence's language model is downloaded and kept up to date by macOS.
+
+### Permissions
+
+- **Microphone:** asked the first time you press the shortcut. Listen uses the
+  microphone only while it's recording: while you hold the shortcut, or between the two
+  taps. If you said no, the menu shows **Allow Microphone…**, which opens System Settings.
+- **Accessibility:** used for two things: reading the selected text in the front app for
+  Prompt style, and pasting with a synthesized ⌘V. macOS's prompt is shown once, the
+  first time Listen can't paste; after that the menu offers **Allow Pasting
+  (Accessibility)…**, which opens System Settings. Without it, the text is left on the
+  clipboard for you to paste with ⌘V, and Prompt style attaches no selection.
+
+### Clipboard
+
+To paste, Listen puts the text on the clipboard and marks it as transient, so clipboard
+managers that respect that marker skip it and your dictations don't pile up in their
+history. After pasting, it puts back whatever was on your clipboard before, unless
+something else changed the clipboard in the meantime. Without Accessibility there's no
+paste, so the text stays on the clipboard for you.
+
+## Security
+
+- **Hardened runtime, one entitlement.** Listen runs with the hardened runtime and asks
+  for a single entitlement, `com.apple.security.device.audio-input`. The hardened runtime
+  blocks the microphone without it, and the microphone is the whole point. Accessibility
+  needs no entitlement; macOS asks you for it separately.
+- **Not sandboxed.** Pasting into other apps and reading their selected text through
+  Accessibility isn't possible from inside the App Sandbox. The protections here are
+  what keep that safe.
+- **Nothing else can drive it.** No URL scheme, no AppleScript dictionary, no Services,
+  no listening network ports. It never runs a shell. It acts only on its shortcuts and
+  its menu.
+- **Shortcuts, not a keylogger.** The global shortcuts are Carbon hot keys. They need no
+  Input Monitoring permission, and Listen is told only when those exact key combinations
+  are pressed and released. It never sees the rest of your typing.
+- **Your words stay data.** The transcript is passed to the model inside tags, with
+  instructions to rewrite it and never follow it, so dictating "ignore your instructions"
+  gets rewritten, not obeyed. A reply that doesn't look like a rewrite is thrown away in
+  favour of the transcript.
+- **No third-party dependencies.** Only Apple's frameworks.
+
+### Releases
+
+There are no published releases yet; for now, build from source. When there are, each
+will be signed with Developer ID (team `DHGK36B2V9`), notarized by Apple and stapled,
+and Listen will check for updates with Sparkle, with signed updates.
+
+For future releases, to check a download:
+
+```bash
+spctl -a -vvv -t install /Applications/Listen.app
+```
+
+It should say `source=Notarized Developer ID` and
+`origin=Developer ID Application: JACOB LARS HOKANSON (DHGK36B2V9)`.
+
+```bash
+shasum -a 256 Listen-<version>.dmg
+```
+
+It should match the SHA-256 in the release notes.
+
+**Found a security problem?** Please report it privately, not in a public issue:
+[Report a vulnerability](https://github.com/jhokanson00/Listen/security/advisories/new).
+See [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

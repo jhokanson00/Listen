@@ -1,0 +1,193 @@
+import AppKit
+import ListenKit
+
+/// One finished dictation, kept in memory only so you can paste or copy it again.
+struct Entry {
+    let date: Date
+    let heard: String
+    let written: String
+    let style: Style
+}
+
+/// Runs a dictation from shortcut press to paste.
+///
+/// Hold the shortcut to talk and let go to paste; or tap it once to start and again to
+/// stop. Esc cancels.
+@MainActor
+final class Dictation {
+    enum State { case idle, recording, finishing }
+
+    private(set) var state = State.idle
+    private(set) var history: [Entry] = []
+    var onStateChange: (() -> Void)?
+
+    let hud = HUD()
+    private let listener = Listener()
+    private let keys = HotKeys()
+    private var front = FrontApp(app: nil, selection: nil)
+    private var style = Style.clean
+    private var startTask: Task<Void, Error>?
+    private var pressedAt = Date.distantPast
+    private var keyDown = false
+
+    /// Keys macOS refused, so the menu can say so.
+    var refusedShortcuts: [HotKeys.Action] { keys.refused }
+
+    init() {
+        listener.onPartial = { [weak self] text in self?.hud.model.live = text }
+        listener.onLevel = { [weak self] level in self?.hud.model.level = level }
+        keys.onPress = { [weak self] action in self?.pressed(action) }
+        keys.onRelease = { [weak self] action in self?.released(action) }
+        keys.registerTalkKeys()
+    }
+
+    func prepare() {
+        Rewriter.prewarm()
+        Task {
+            do {
+                try await listener.prepareModel { [hud] _ in
+                    Task { @MainActor in hud.notice("Downloading Apple's speech model for your language…", for: .seconds(6)) }
+                }
+            } catch {
+                hud.notice(error.localizedDescription, for: .seconds(6))
+            }
+        }
+    }
+
+    // MARK: Shortcut
+
+    private func pressed(_ action: HotKeys.Action) {
+        switch action {
+        case .cancel:
+            cancel()
+        case .talk, .talkPrompt:
+            guard !keyDown else { return }  // Key repeat.
+            keyDown = true
+            switch state {
+            case .idle: begin(forcePrompt: action == .talkPrompt)
+            case .recording: finish()         // Second tap in tap-to-toggle mode.
+            case .finishing: break
+            }
+        }
+    }
+
+    private func released(_ action: HotKeys.Action) {
+        guard action != .cancel else { return }
+        keyDown = false
+        // A long hold means hold-to-talk: letting go ends it. A quick tap leaves it running
+        // until the next tap.
+        if state == .recording, Date().timeIntervalSince(pressedAt) > 0.4 { finish() }
+    }
+
+    // MARK: Steps
+
+    private func begin(forcePrompt: Bool) {
+        guard Listener.microphoneAllowed else {
+            Task {
+                if await Listener.requestMicrophone() {
+                    hud.notice("Microphone allowed. Press the shortcut again to talk.")
+                } else {
+                    hud.notice("Listen can't use the microphone. Allow it in System Settings → Privacy & Security → Microphone.", for: .seconds(6))
+                }
+                onStateChange?()
+            }
+            return
+        }
+
+        let app = NSWorkspace.shared.frontmostApplication
+        style = forcePrompt ? .prompt : Settings.style(forBundleID: app?.bundleIdentifier)
+        front = FrontApp.current(readSelection: style.attachesSelection)
+        pressedAt = Date()
+        state = .recording
+        onStateChange?()
+
+        hud.model.phase = .listening
+        hud.model.style = style
+        hud.model.appName = front.name
+        hud.model.live = front.selection.map { _ in "Selected text will be attached" } ?? ""
+        hud.model.level = 0
+        hud.show()
+        keys.setCancelEnabled(true)
+
+        let vocabulary = Settings.vocabulary
+        startTask = Task {
+            do {
+                try await listener.start(vocabulary: vocabulary)
+            } catch {
+                await listener.cancel()
+                reset()
+                hud.notice(error.localizedDescription, for: .seconds(5))
+                throw error
+            }
+        }
+    }
+
+    private func finish() {
+        guard state == .recording else { return }
+        state = .finishing
+        keys.setCancelEnabled(false)
+        hud.model.phase = .rewriting
+        onStateChange?()
+
+        Task {
+            guard (try? await startTask?.value) != nil else { return }
+            let heard: String
+            do {
+                heard = try await listener.stop()
+            } catch {
+                reset()
+                hud.notice("Transcription failed: \(error.localizedDescription)", for: .seconds(5))
+                return
+            }
+            guard !heard.isEmpty else {
+                reset()
+                hud.notice("Didn't catch anything.", for: .seconds(1.5))
+                return
+            }
+
+            hud.model.live = heard
+            var written = await Rewriter.rewrite(heard, style: style, vocabulary: Settings.vocabulary)
+            if style.attachesSelection { written = Output.attach(selection: front.selection, to: written) }
+            history.insert(Entry(date: Date(), heard: heard, written: written, style: style), at: 0)
+            history = Array(history.prefix(20))
+
+            let pasted = await Paster.paste(written, into: front.app)
+            reset()
+            if pasted {
+                hud.hide()
+            } else {
+                Settings.askForAccessibilityOnce()
+                hud.notice("Copied. Press ⌘V to paste. Allow Listen in Accessibility settings and it will paste for you.", for: .seconds(6))
+            }
+        }
+    }
+
+    private func cancel() {
+        guard state == .recording else { return }
+        let start = startTask
+        reset()
+        Task {
+            _ = try? await start?.value
+            await listener.cancel()
+        }
+        hud.hide()
+    }
+
+    private func reset() {
+        state = .idle
+        startTask = nil
+        keys.setCancelEnabled(false)
+        onStateChange?()
+    }
+
+    // MARK: History
+
+    func paste(_ entry: Entry) {
+        Task { await Paster.paste(entry.written, into: NSWorkspace.shared.frontmostApplication) }
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
