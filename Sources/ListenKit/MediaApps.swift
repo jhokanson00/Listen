@@ -24,6 +24,18 @@ public enum MediaApps {
         return browsers.contains { id == $0 || id.hasPrefix($0 + ".") }
     }
 
+    /// Which of a player's two controls: the one that pauses or the one that plays.
+    public enum Kind: Sendable { case pause, play }
+
+    /// The names media players give their Play/Pause button or menu item: "Pause",
+    /// YouTube's "Pause (k)" or "Pause keyboard shortcut k". Not a slideshow's "Pause
+    /// slideshow" or a download's "Pause download", which pressing would get wrong.
+    public static func isMediaLabel(_ label: String, _ kind: Kind) -> Bool {
+        let word = kind == .pause ? "pause" : "play"
+        let label = label.lowercased().trimmingCharacters(in: .whitespaces)
+        return label == word || label.hasPrefix(word + " (") || label == word + " keyboard shortcut k"
+    }
+
     static let browsers = [
         "com.google.chrome", "com.apple.safari", "org.mozilla.firefox", "com.microsoft.edgemac",
         "com.brave.browser", "company.thebrowser.browser", "com.operasoftware.opera",

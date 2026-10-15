@@ -6,9 +6,12 @@ import Foundation
 /// volume, a tap needs no hardware control (a Focusrite Scarlett has none), and macOS
 /// removes it if Listen quits or crashes, so it can't leave the Mac muted.
 ///
-/// It mutes every process playing to the default output, except Listen. That includes an
-/// app that replays the others' sound to the same output, such as SoloVolume (tried on a
-/// Mac with a Scarlett and SoloVolume: the music went silent).
+/// It mutes every process playing to the default output except Listen, media or not, so a
+/// call is muted too. That includes an app that replays the others' sound to the same
+/// output, such as SoloVolume (tried on a Mac with a Scarlett and SoloVolume: the music
+/// went silent).
+/// A muted tap silences only what reaches the speakers: other taps, such as ProcessTap's,
+/// still hear the apps it mutes.
 final class Silencer: @unchecked Sendable {
     /// Why the tap couldn't be started, if it couldn't.
     private(set) var failure: String?
@@ -71,7 +74,14 @@ final class Silencer: @unchecked Sendable {
 
     deinit { stop() }
 
-    /// Stops silencing. Safe to call more than once.
+    /// Stops silencing on a background thread. Tearing the tap down waits on Core Audio,
+    /// which mustn't hold up the main thread while the pill is showing what you say.
+    func stopInBackground() {
+        DispatchQueue.global(qos: .userInitiated).async { self.stop() }
+    }
+
+    /// Stops silencing. Safe to call more than once. Blocks while Core Audio tears the tap
+    /// down, so call it off the main thread unless Listen is quitting.
     func stop() {
         lock.lock()
         defer { lock.unlock() }

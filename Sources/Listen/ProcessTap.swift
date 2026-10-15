@@ -6,6 +6,9 @@ import Foundation
 /// used to measure how loud media is so Listen pauses only what you can hear and can tell
 /// whether a pause worked. It keeps only the loudest sample level and stores or sends
 /// nothing. Without the permission it hears silence, so Listen doesn't pause.
+///
+/// It's unmuted, and still hears apps that a muted tap is silencing at the same time
+/// (Listen's Silencer, or SoloVolume's), so Listen can check a pause while it mutes.
 final class ProcessTap: @unchecked Sendable {
     /// About -50 dBFS: quieter than this is silence, or a paused player's open channel.
     static let threshold: Float = 0.003

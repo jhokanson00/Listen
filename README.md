@@ -87,33 +87,55 @@ starts it again when your text is pasted or you cancel.
 
 Listen measures how loud each media app is on its own, over about a third of a second,
 and acts only on apps you can actually hear. Apps that keep a silent audio channel open
-and players you just paused are left alone. It then tries three things in turn, and after
-each one listens again for about a second to check that the sound stopped:
+and players you just paused are left alone. Then:
 
 1. **The player's own Pause control**, through Accessibility. Music, Spotify, Podcasts,
    VLC and other players come first, using the Pause item in their menus. In a browser,
-   Listen uses the Pause button of a web player, such as Spotify's or YouTube's. Only the
-   selected tab of each browser window can be reached. The window you're typing in is
-   never used, because pressing a button in a web page moves the cursor to that button.
-   If the sound doesn't stop, the button belonged to something else (a slideshow, say),
-   so Listen presses it again to put it back.
-2. **The keyboard's Play/Pause key.** macOS sends it to whichever app it considers "Now
-   Playing", which isn't always the app you hear (an Electron app can claim it). So if
-   nothing went quiet, Listen presses the key again to undo that.
-3. **Muting just the apps playing to your speakers or headphones**, with a muted Core
-   Audio tap, until you finish. The music keeps going silently. The output device itself
-   isn't touched (so this works with interfaces that have no volume control, like a
-   Focusrite Scarlett), and macOS removes the tap if Listen quits or crashes, so the Mac
-   is never left muted.
+   Listen uses the Pause button of a web player, such as Spotify's or YouTube's: one
+   named "Pause", "Pause (k)" or "Pause keyboard shortcut k", never "Pause slideshow" or
+   "Pause download". Only the selected tab of each browser window can be reached. The
+   window you're typing in is never used, because pressing a button in a web page moves
+   the cursor to that button. About a second later Listen measures the app again. If it
+   didn't go quiet, the control belonged to something else, so if the press changed it,
+   Listen presses it again to put it back.
+2. **The keyboard's Play/Pause key**, if there was no control or it didn't work. macOS
+   sends the key to whichever app it considers "Now Playing", which isn't always the app
+   you hear (an Electron app can claim it). So if nothing went quiet a second later,
+   Listen presses the key again to undo that.
+3. **Muting the apps playing to your speakers or headphones**, with a muted Core Audio
+   tap. This starts at the same time as steps 1 and 2, so music they miss isn't heard
+   while they're checked. The tap covers every app playing to the current output, not
+   only media, so for that moment (about a second, longer if the first try misses) other
+   sounds, such as a call or a notification, are muted too. If steps 1 and 2 paused
+   everything, the mute is lifted then; otherwise it stays until you finish, and the
+   music keeps going silently. The output device itself isn't touched (so this works with
+   interfaces that have no volume control, like a Focusrite Scarlett), and macOS removes
+   the tap if Listen quits or crashes, so the Mac is never left muted.
 
-When you finish, Listen resumes only what it paused. A control is pressed again if it now
-reads Play. After the key, Listen presses it again only if the music is still as quiet as
-when it paused, so music you restarted yourself keeps playing. If the control can't be
-read any more (the page changed, say), Listen decides by listening in the same way. If
-you start another dictation straight away, the music just stays paused.
+When you finish, Listen resumes only what it paused, and not if you've restarted it
+yourself:
 
-Needs Accessibility (to press controls and the key) and System Audio Recording (to
-measure loudness and to mute). Turn it off in the menu.
+- **A control** is pressed again only if its label now reads differently from how it
+  read while the music played ("Play" where it said "Pause"). If it reads the same, you
+  restarted the music yourself, so it's left alone. A web player's button changes as
+  soon as it's pressed, so its label counts even if you finish before Listen's check
+  does. A player's menu item may keep its old title until the menu is opened, so its
+  label counts only once Listen has seen it change. Otherwise (a "Toggle Playback" item
+  that never changes, a label that didn't change, or a button that can't be read any
+  more because the page changed), Listen decides by listening: it presses only if the
+  app is still as quiet as when it paused. If the control doesn't take the press, Listen
+  tries the Play item in a player's menus (never another button in a web page), then the
+  key.
+- **The key** is pressed again only if the music is still as quiet as when it paused. If
+  you finish before Listen has heard whether the key worked, it presses the key again
+  straight away, which resumes the music or undoes the press in whichever app took it.
+
+If you start another dictation before the music has been restarted, it just stays
+paused. If Listen has already pressed to restart it, the new dictation waits for that
+and for the player to start again, then pauses it afresh.
+
+Needs Accessibility (to find, read and press controls, and for the key) and System Audio
+Recording (to measure loudness and to mute). Turn it off in the menu.
 
 ### Recent
 
@@ -194,17 +216,20 @@ Listen itself makes no network requests. Two things are managed by macOS, not Li
   microphone only while it's recording: while you hold the shortcut, or between the two
   taps. If you said no, the menu shows **Allow Microphone…**, which opens System Settings.
 - **System Audio Recording:** asked the first time music is playing when you start
-  talking. Used only to measure how loud media apps are, and to mute them when they
-  can't be paused, as described above. Without it, Listen never pauses media. Change it
-  in System Settings → Privacy & Security → Screen & System Audio Recording.
+  talking. Used only to measure how loud media apps are, and to mute the apps playing
+  to the current output: for about a second while Listen checks that the media paused,
+  or until you finish if it couldn't be paused, as described above. Without it, Listen
+  never pauses media. Change it in System Settings → Privacy & Security → Screen &
+  System Audio Recording.
 - **Accessibility:** used for four things: reading the selected text in the front app
   for Prompt style, reading the frontmost window on each display for Use Screen to
-  Improve Hearing, pasting with a synthesized ⌘V, and pausing media (pressing the
-  player's own Pause control, or a synthesized Play/Pause key). macOS's prompt is shown
-  once, the first time Listen can't paste; after that the menu offers **Allow Pasting
-  (Accessibility)…**, which opens System Settings. Without it, the text is left on the
-  clipboard for you to paste with ⌘V, Prompt style attaches no selection, and media isn't
-  paused.
+  Improve Hearing, pasting with a synthesized ⌘V, and pausing and resuming media
+  (finding the player's own Pause control by its name, pressing it and reading its name
+  again to tell whether the music is still paused, or a synthesized Play/Pause key).
+  macOS's prompt is shown once, the first time Listen can't paste; after that the menu
+  offers **Allow Pasting (Accessibility)…**, which opens System Settings. Without it, the
+  text is left on the clipboard for you to paste with ⌘V, Prompt style attaches no
+  selection, and media isn't paused.
 
 ### Music and media
 
@@ -215,8 +240,12 @@ needs no permission. For each media app that is, Listen briefly taps that app's 
 one number, and discards the audio; nothing is recorded, stored or sent. To pause, it
 finds the player's Pause control through Accessibility, reading only the names of that
 app's menu items, or of the buttons in the web pages showing in its windows, and presses
-it; or it sends a synthesized Play/Pause media key. When neither works, it mutes the apps
-playing to the current output with a muted Core Audio tap until you finish talking.
+it; or it sends a synthesized Play/Pause media key. To resume, it reads that control's
+name again and compares it with how it read while the music played. While it checks
+whether the pause worked, about a second at the start of the dictation (longer if the
+first try misses), it mutes every app playing to the current output with a muted Core
+Audio tap, including sounds that aren't media, such as a call. It lifts the mute as soon
+as the media has paused, or keeps it until you finish talking if it couldn't be paused.
 Listen ignores the audio passing through that tap, and macOS removes it if Listen quits.
 
 ### Clipboard

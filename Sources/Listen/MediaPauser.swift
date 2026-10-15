@@ -14,9 +14,10 @@ import ListenKit
 ///    another app can claim, so if nothing went quiet Listen presses it again to undo.
 /// 3. Silence whatever still plays with a muted tap (Silencer) until you finish. The tap
 ///    starts alongside steps 1 and 2 and is lifted if they pause everything, so music they
-///    miss isn't heard for the second or two their checks take.
-/// Resuming follows the same rules as pausing: the control's label, or the same "still
-/// paused" level.
+///    miss isn't heard for the second or two their checks take. It covers every app
+///    playing to the output, so other sounds are muted for that moment too.
+/// Resuming follows the same rules as pausing: the control's label, if it reads
+/// differently from while the music played, or the same "still paused" level.
 /// Needs Accessibility (controls and key) and System Audio Recording (measuring, muting).
 @MainActor
 final class MediaPauser {
@@ -32,8 +33,9 @@ final class MediaPauser {
 
     private enum Paused {
         /// `playingLabel`: what the control said while the music played, kept only if
-        /// pressing it changed that ("Pause" to "Play"). Reading it later then says whether
-        /// the music is still paused; nil means listen instead.
+        /// pressing it changes that ("Pause" to "Play"). Reading it later then says whether
+        /// the music is still paused: it is unless the label reads as it did while playing.
+        /// nil means listen instead.
         case control(PlayerControls.Control, player: Player, quiet: Float, playingLabel: String?)
         /// `verified` stays false until Listen has heard whether the key reached `player`.
         case key(player: Player, quiet: Float, verified: Bool, pressedAt: ContinuousClock.Instant)
@@ -45,7 +47,8 @@ final class MediaPauser {
     private final class Resuming {
         let state: Paused
         var task: Task<Void, Never>?
-        /// Set before pressing: from then on the music may be starting again.
+        /// Set before pressing: from then on the music may be starting again. The resume
+        /// then waits for the player to react before it finishes.
         var pressed = false
 
         init(_ state: Paused) { self.state = state }
@@ -86,12 +89,11 @@ final class MediaPauser {
                 // The last dictation's resume has started pressing, so the music may be
                 // starting again. Let it finish, then look afresh. Cancelled now, a press
                 // that failed would leave the music paused with nothing to restart it, or
-                // its fallback key could land after this dictation had listened.
+                // its fallback key could land after this dictation had listened. It ends
+                // only once the player has had time to start again after its press.
                 lastDecision = "waited for the last dictation's resume, "
                 work = Task {
                     await pending.task?.value
-                    // The player takes a moment to start again.
-                    try? await Task.sleep(for: Self.reaction)
                     guard !Task.isCancelled else { return }
                     let players = Self.players()
                     note("media apps making sound: \(players.count)")
@@ -128,14 +130,20 @@ final class MediaPauser {
         // 3 starts now, while 1 and 2 are pressed and checked: if they miss, the music
         // would otherwise play out loud (into the microphone, on speakers) for the second
         // or two their checks take. Paused music is silent anyway.
+        // The checks still hear the muted apps: a muted tap silences only what reaches the
+        // output, not what other taps hear. On a Mac where SoloVolume keeps its own muted
+        // tap on the same apps, Listen's measuring taps read peaks of 0.4 to 0.99 in the
+        // test log, so a pause that failed can't pass for one that worked.
         async let muting = mute()
         if !alreadyPaused { playing = await pausePlayers(playing, front: front) }
         let problem = await muting
         guard !Task.isCancelled else { return }
         if playing.isEmpty {
             // Everything paused, so nothing needs muting after all.
-            silencer?.stop()
-            silencer = nil
+            if let silencer {
+                self.silencer = nil
+                silencer.stopInBackground()
+            }
         } else {
             note(problem.map { ", mute \($0)" } ?? ", muted")
         }
@@ -162,9 +170,13 @@ final class MediaPauser {
             let target = playing[index]
             let quiet = Self.quiet(target.peak, target.player)
             // Recorded before pressing, so a dictation that ends meanwhile still resumes: by
-            // the label if it's one that changes when pressed ("Pause"), otherwise by
-            // listening (a "Toggle Playback" item reads the same either way).
-            let changes = before.map { PlayerControls.isMediaLabel($0, .pause) } ?? false
+            // the label if it's a web player's "Pause" button, which reads "Play" as soon
+            // as it's pressed (and there a wrong button is the real risk); otherwise by
+            // listening. A "Toggle Playback" item reads the same either way, and a native
+            // player's menu item may keep its old title until its menu is opened, so its
+            // label counts only once the check below has seen it change.
+            let web = MediaApps.isBrowser(bundleID: control.bundleID)
+            let changes = web && before.map { MediaApps.isMediaLabel($0, .pause) } == true
             paused = .control(control, player: target.player, quiet: quiet, playingLabel: changes ? before : nil)
             _ = await Self.offMain { control.press() }
             let stopped = !(await wentQuiet([target], after: "pressed \(control.app)'s Pause")).isEmpty
@@ -178,11 +190,20 @@ final class MediaPauser {
                 paused = .control(control, player: target.player, quiet: quiet, playingLabel: flips ? before : nil)
                 playing.remove(at: index)
             } else {
-                // Something else's Pause button. Put it back if the press changed it.
-                if let after, !after.hasPrefix("pause") { _ = await Self.offMain { control.press() } }
-                guard !Task.isCancelled else { return playing }
+                // Something else's Pause button, so nothing to resume. Put it back if the
+                // press changed it.
                 paused = nil
-                note(", not the music: pressed again")
+                if let after, !after.hasPrefix("pause") {
+                    _ = await Self.offMain { control.press() }
+                    note(", not the music: pressed again")
+                    // Let that land before the key: if both reach the same browser, it
+                    // could take the key first and treat both as Play, leaving the music
+                    // paused with nothing to restart it.
+                    try? await Task.sleep(for: Self.reaction)
+                } else {
+                    note(", not the music")
+                }
+                guard !Task.isCancelled else { return playing }
             }
         }
 
@@ -222,11 +243,11 @@ final class MediaPauser {
     private func mute() async -> String? {
         guard let started = await Silencer.start() else { return "timed out" }
         if let failure = started.failure {
-            started.stop()
+            started.stopInBackground()
             return "failed: \(failure)"
         }
         // The dictation ended while the tap was starting: resume() has already run.
-        guard !Task.isCancelled else { started.stop(); return nil }
+        guard !Task.isCancelled else { started.stopInBackground(); return nil }
         silencer = started
         return nil
     }
@@ -235,8 +256,10 @@ final class MediaPauser {
     func resume() {
         work?.cancel()
         work = nil
-        silencer?.stop()
-        silencer = nil
+        if let silencer {
+            self.silencer = nil
+            silencer.stopInBackground()
+        }
         guard let paused else { return }
         self.paused = nil
         let pending = Resuming(paused)
@@ -248,7 +271,16 @@ final class MediaPauser {
     /// this when the next dictation starts first, so it checks for that before pressing;
     /// after that nothing cancels it.
     private func restart(_ pending: Resuming) async {
-        defer { if resuming === pending { resuming = nil } }
+        await pressIfStillPaused(pending)
+        // After any press the player takes a moment to start again. Staying here, still
+        // marked as pressed, makes a dictation started meanwhile wait for that too:
+        // otherwise it would find nothing playing yet and leave the music to play out loud.
+        if pending.pressed { try? await Task.sleep(for: Self.reaction) }
+        if resuming === pending { resuming = nil }
+    }
+
+    /// Sets `pending.pressed` just before pressing anything, and leaves it set if it did.
+    private func pressIfStillPaused(_ pending: Resuming) async {
         switch pending.state {
         case .key(let player, let quiet, let verified, let pressedAt):
             if !verified {

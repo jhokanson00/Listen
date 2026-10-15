@@ -15,7 +15,7 @@ import ListenKit
 /// Every call waits on the other app, so call these off the main thread. Each element gets
 /// a short Accessibility timeout, so an app that stops answering can't hold Listen up.
 enum PlayerControls {
-    enum Kind { case pause, play }
+    typealias Kind = MediaApps.Kind
 
     /// How long one Accessibility call may wait while searching.
     private static let searchTimeout: Float = 0.25
@@ -67,15 +67,6 @@ enum PlayerControls {
         return nil
     }
 
-    /// The names media players give their Play/Pause button or menu item: "Pause",
-    /// YouTube's "Pause (k)" or "Pause keyboard shortcut k". Not a slideshow's "Pause
-    /// slideshow" or a download's "Pause download".
-    static func isMediaLabel(_ label: String, _ kind: Kind) -> Bool {
-        let word = kind == .pause ? "pause" : "play"
-        let label = label.lowercased().trimmingCharacters(in: .whitespaces)
-        return label == word || label.hasPrefix(word + " (") || label == word + " keyboard shortcut k"
-    }
-
     // MARK: Native players: the menu item
 
     /// A menu item titled "Pause" ("Play"), or the playback item bound to the Space bar.
@@ -89,7 +80,7 @@ enum PlayerControls {
                 var modifiers: CFTypeRef?
                 AXUIElementCopyAttributeValue(item, kAXMenuItemCmdModifiersAttribute as CFString, &modifiers)
                 let spaceAlone = key == " " && (modifiers as? Int) == 8  // kAXMenuItemModifierNoCommand
-                if isMediaLabel(title, kind) || (spaceAlone && !title.isEmpty && !title.hasPrefix(other)) {
+                if MediaApps.isMediaLabel(title, kind) || (spaceAlone && !title.isEmpty && !title.hasPrefix(other)) {
                     return item
                 }
             }
@@ -117,7 +108,8 @@ enum PlayerControls {
                 let (node, inPage) = queue[next]
                 next += 1
                 let role = string(node, kAXRoleAttribute)
-                if inPage, role == kAXButtonRole as String, let label = label(of: node), isMediaLabel(label, kind) {
+                if inPage, role == kAXButtonRole as String, let label = label(of: node),
+                   MediaApps.isMediaLabel(label, kind) {
                     return node
                 }
                 let childrenInPage = inPage || role == "AXWebArea"
