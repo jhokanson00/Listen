@@ -175,7 +175,8 @@ final class Dictation {
                     screenTerms: await screenHints?.value ?? [],
                     recordingSeconds: stoppedAt.timeIntervalSince(pressedAt),
                     transcribeSeconds: heardAt.timeIntervalSince(stoppedAt),
-                    rewriteSeconds: rewroteAt.timeIntervalSince(heardAt)))
+                    rewriteSeconds: rewroteAt.timeIntervalSince(heardAt),
+                    media: media.lastDecision))
             }
 
             let pasted = await Paster.paste(spaced(written), into: front.app)

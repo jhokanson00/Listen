@@ -3,36 +3,51 @@ import CoreAudio
 import ListenKit
 
 /// Pauses whatever is playing (Spotify in a browser, Music, a YouTube tab…) while you
-/// dictate and resumes it afterwards, by pressing the keyboard's Play/Pause media key.
+/// dictate and resumes it afterwards.
 ///
-/// That key toggles, so it must only be pressed when something is really playing. macOS
-/// doesn't tell other apps that, and a paused player can keep its audio channel open, so
-/// Listen checks two things first: a media app (MediaApps) is producing sound, and it's
-/// actually audible (Loudness). If the key still starts something, Listen presses it
-/// again straight away. Needs Accessibility, like pasting.
+/// It presses the keyboard's Play/Pause key, which macOS delivers to whichever app it
+/// considers "Now Playing", and that isn't always the one you hear (an Electron app can
+/// claim it). The key also toggles. So Listen only presses it when a media app (MediaApps)
+/// is audible (ProcessTap), then listens again: if the sound stopped, it paused, and
+/// Listen presses Play when you finish. If it's still playing, the key went elsewhere:
+/// Listen presses it again to undo that and mutes just the playing app until you finish.
+/// Needs Accessibility for the key and System Audio Recording for the tap.
 @MainActor
 final class MediaPauser {
     private var paused = false
+    private var muter: ProcessTap?
     private var work: Task<Void, Never>?
+    /// What the last pause attempt saw and did, for the test log. No audio or text.
+    private(set) var lastDecision = "not run"
 
     /// Call when recording starts.
     func pause() {
-        guard Settings.pauseMedia, work == nil, !paused, Paster.allowed else { return }
-        let before = Self.mediaPlaying()
-        guard !before.isEmpty else { return }
+        guard Settings.pauseMedia, work == nil, !paused, muter == nil, Paster.allowed else {
+            lastDecision = "skipped: setting \(Settings.pauseMedia), busy \(work != nil), accessibility \(Paster.allowed)"
+            return
+        }
+        let playing = Array(Self.mediaPlaying().values)
+        lastDecision = "media apps making sound: \(playing.count)"
+        guard !playing.isEmpty else { return }
         work = Task {
-            guard await Loudness.audible(Array(before.values)), !Task.isCancelled else { return }
+            let before = await ProcessTap.measure(playing)
+            note(String(format: ", peak %.3f", before.peak) + (before.failure.map { " (\($0))" } ?? ""))
+            guard before.peak > ProcessTap.threshold, !Task.isCancelled else { return }
+
             Self.pressPlayPause()
             paused = true
-            for _ in 0..<4 {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { return }
-                if !Set(Self.mediaPlaying().keys).subtracting(before.keys).isEmpty {
-                    Self.pressPlayPause()  // Started something: undo, and don't resume later.
-                    paused = false
-                    return
-                }
-            }
+            // Players fade out or take a moment to stop.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let after = await ProcessTap.measure(playing)
+            note(String(format: ", pressed Play/Pause, then peak %.3f", after.peak))
+            guard after.peak > ProcessTap.threshold, !Task.isCancelled else { return }
+
+            // Still playing: the key reached some other app. Undo that, and mute instead.
+            Self.pressPlayPause()
+            paused = false
+            muter = ProcessTap(playing, mute: true)
+            note(", key went elsewhere: pressed again and muted the app")
         }
     }
 
@@ -40,10 +55,14 @@ final class MediaPauser {
     func resume() {
         work?.cancel()
         work = nil
+        muter?.stop()
+        muter = nil
         guard paused else { return }
         paused = false
         Self.pressPlayPause()
     }
+
+    private func note(_ text: String) { lastDecision += text }
 
     // MARK: macOS
 

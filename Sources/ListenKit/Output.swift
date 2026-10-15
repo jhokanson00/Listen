@@ -42,7 +42,9 @@ public enum Output {
         if spoken >= 3, written > spoken * 3 + 40 { return nil }
         // A question that comes back without a question mark was answered, not edited;
         // a question mark that wasn't spoken means a statement was turned into a question.
-        if transcript.contains("?") != text.contains("?") { return nil }
+        // An embedded question may become an indirect one: "I'm wondering, are we…?" →
+        // "I'm wondering if we…".
+        if transcript.contains("?") != text.contains("?"), !isIndirectQuestion(text, from: transcript) { return nil }
         // Every number that was said must survive, unless the speaker corrected one away
         // ("fifty thousand, sorry, sixty").
         let corrected = correctionCues.contains { transcript.lowercased().contains($0) }
@@ -66,6 +68,14 @@ public enum Output {
             if grounded < 0.6 { return nil }
         }
         return text
+    }
+
+    /// Whether a rewrite turned a spoken question into an indirect one ("I'm wondering, are
+    /// we…?" → "I'm wondering if we…"), which keeps the meaning without a question mark.
+    public static func isIndirectQuestion(_ text: String, from transcript: String) -> Bool {
+        !text.contains("?")
+            && ["wonder", "curious", "not sure", "asking"].contains { transcript.lowercased().contains($0) }
+            && [" if ", " whether "].contains { text.lowercased().contains($0) }
     }
 
     /// Removes bullet points made mostly of words that were never said. The small model
@@ -146,6 +156,10 @@ public enum Output {
         // Hesitation sounds carry no meaning, so dropping them is always safe.
         var text = keepFillers ? transcript : transcript.replacingOccurrences(
             of: "(?i)\\b(um+|uh+|erm+|hmm+)\\b[,.]?\\s*", with: "", options: .regularExpression)
+        // Stutters: "the, the, the site" → "the site".
+        if !keepFillers {
+            text = text.replacingOccurrences(of: "(?i)\\b(\\w+)(?:, \\1\\b)+", with: "$1", options: .regularExpression)
+        }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = text.first else { return text }
         text.replaceSubrange(text.startIndex...text.startIndex, with: String(first).uppercased())

@@ -130,6 +130,17 @@ import Testing
         #expect(Output.spaced(", and more", after: "d") == ", and more")
     }
 
+    @Test func allowsIndirectQuestions() {
+        let said = "I'm wondering, have we set things in place to make page loads as fast as they can be?"
+        #expect(Output.tidy("I'm wondering if we have set things in place to make page loads as fast as they can be.", transcript: said) != nil)
+        #expect(Output.tidy("The capital of France is Paris.", transcript: "What is the capital of France?") == nil)
+    }
+
+    @Test func collapsesStutters() {
+        #expect(Output.basic("it just generally the, the, the site loads slowly") == "It just generally the site loads slowly")
+        #expect(Output.basic("the, the site", keepFillers: true) == "The, the site")
+    }
+
     @Test func basicCapitalizes() {
         #expect(Output.basic("  hello there ") == "Hello there")
         #expect(Output.basic("") == "")

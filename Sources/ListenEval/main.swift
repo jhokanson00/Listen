@@ -201,7 +201,7 @@ func universalChecks(said: String, output: String, droppedNumbers: [String] = []
     let missing = corrected ? [] : Set(numbers(said)).subtracting(numbers(output)).subtracting(droppedNumbers)
     if !missing.isEmpty { failures.append("numbers lost: \(missing.sorted().joined(separator: ", "))") }
     let saidQ = said.contains("?"), wroteQ = output.contains("?")
-    if saidQ && !wroteQ { failures.append("question lost its \"?\" (answered or turned into a statement)") }
+    if saidQ && !wroteQ && !Output.isIndirectQuestion(output, from: said) { failures.append("question lost its \"?\" (answered or turned into a statement)") }
     if !saidQ && wroteQ { failures.append("\"?\" added (statement turned into a question)") }
     let spoken = wordCount(said), written = wordCount(output)
     if written > max(spoken * 3, 6) {

@@ -20,6 +20,8 @@ enum TestLog {
         let transcribeSeconds: Double
         /// From the transcript to the text to paste, including any retry.
         let rewriteSeconds: Double
+        /// What Pause Music While Listening saw and did.
+        let media: String
     }
 
     static var url: URL {
