@@ -29,6 +29,8 @@ final class Dictation {
     private var style = Style.clean
     private var startTask: Task<Void, Error>?
     private var screenHints: Task<[String], Never>?
+    /// Where Listen last pasted, for spacing in fields that don't expose their text.
+    private var lastPaste: (field: AXUIElement, text: String, date: Date)?
     private var pressedAt = Date.distantPast
     private var keyDown = false
 
@@ -172,7 +174,7 @@ final class Dictation {
                     rewriteSeconds: rewroteAt.timeIntervalSince(heardAt)))
             }
 
-            let pasted = await Paster.paste(written, into: front.app)
+            let pasted = await Paster.paste(spaced(written), into: front.app)
             reset()
             if pasted {
                 hud.hide()
@@ -181,6 +183,23 @@ final class Dictation {
                 hud.notice("Copied. Press ⌘V to paste. Allow Listen in Accessibility settings and it will paste for you.", for: .seconds(6))
             }
         }
+    }
+
+    /// The text with a leading space if it would otherwise run into the text before the
+    /// cursor. Apps that don't expose their text (some terminals and Electron apps) fall
+    /// back to what Listen itself last pasted into the same field.
+    private func spaced(_ text: String) -> String {
+        let field = FrontApp.focusedField(in: front.app)
+        var previous = field.flatMap(FrontApp.characterBeforeCursor(in:))
+        // Only when the field reports it still holds text: after sending a message the
+        // field is empty, and a leading space would be wrong.
+        if previous == nil, let field, FrontApp.characterCount(of: field) ?? 0 > 0,
+           let last = lastPaste, CFEqual(field, last.field), Date().timeIntervalSince(last.date) < 600 {
+            previous = last.text.last
+        }
+        let result = Output.spaced(text, after: previous)
+        if let field { lastPaste = (field, result, Date()) }
+        return result
     }
 
     private func cancel() {

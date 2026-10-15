@@ -24,6 +24,52 @@ struct FrontApp {
         AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXSelectedTextAttribute as CFString, &selected)
         return FrontApp(app: app, selection: selected as? String)
     }
+
+    /// The text field that has keyboard focus in an app, through Accessibility.
+    static func focusedField(in app: NSRunningApplication?) -> AXUIElement? {
+        guard let pid = app?.processIdentifier, AXIsProcessTrusted() else { return nil }
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString,
+                                            &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        return (focused as! AXUIElement)
+    }
+
+    /// How many characters the field holds, if it says.
+    static func characterCount(of field: AXUIElement) -> Int? {
+        var count: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXNumberOfCharactersAttribute as CFString, &count) == .success
+        else { return nil }
+        return count as? Int
+    }
+
+    /// The character just before the cursor (or before the selection, which a paste
+    /// replaces). nil at the start of the field, or when the app doesn't expose its text.
+    static func characterBeforeCursor(in field: AXUIElement) -> Character? {
+        var rangeValue: CFTypeRef?
+        var range = CFRange()
+        guard AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
+              let rangeValue, CFGetTypeID(rangeValue) == AXValueGetTypeID(),
+              AXValueGetValue(rangeValue as! AXValue, .cfRange, &range), range.location > 0 else { return nil }
+
+        // Ask for just that one character; fall back to the field's whole value.
+        var one = CFRange(location: range.location - 1, length: 1)
+        var text: CFTypeRef?
+        if let param = AXValueCreate(.cfRange, &one),
+           AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString,
+                                                      param, &text) == .success,
+           let string = text as? String, let last = string.last {
+            return last
+        }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXValueAttribute as CFString, &value) == .success,
+              let string = value as? String else { return nil }
+        let utf16 = string.utf16
+        guard range.location <= utf16.count,
+              let end = utf16.index(utf16.startIndex, offsetBy: range.location, limitedBy: utf16.endIndex),
+              let index = String.Index(end, within: string), index > string.startIndex else { return nil }
+        return string[string.index(before: index)]
+    }
 }
 
 /// Puts text into the front app by pasting, then restores whatever was on the clipboard.

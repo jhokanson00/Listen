@@ -93,6 +93,16 @@ import Testing
         #expect(Output.attach(selection: "```a```", to: "Fix.").contains("~~~~\n```a```\n~~~~"))
     }
 
+    @Test func spacesAfterPreviousText() {
+        #expect(Output.spaced("Next one.", after: ".") == " Next one.")
+        #expect(Output.spaced("Next one.", after: "d") == " Next one.")
+        #expect(Output.spaced("Next one.", after: " ") == "Next one.")
+        #expect(Output.spaced("Next one.", after: "\n") == "Next one.")
+        #expect(Output.spaced("Next one.", after: nil) == "Next one.")
+        #expect(Output.spaced("Next one.", after: "(") == "Next one.")
+        #expect(Output.spaced(", and more", after: "d") == ", and more")
+    }
+
     @Test func basicCapitalizes() {
         #expect(Output.basic("  hello there ") == "Hello there")
         #expect(Output.basic("") == "")

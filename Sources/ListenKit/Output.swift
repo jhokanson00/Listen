@@ -160,6 +160,18 @@ public enum Output {
         return text
     }
 
+    /// Adds a space in front of dictated text when it would otherwise run into the text
+    /// before the cursor ("…the period.Next sentence"). `previous` is the character just
+    /// before the cursor, nil at the start of a field or when it can't be read.
+    public static func spaced(_ text: String, after previous: Character?) -> String {
+        guard let previous, let first = text.first,
+              !previous.isWhitespace, !first.isWhitespace,
+              !"([{\"'“‘/-".contains(previous),
+              !",.;:!?)]}”’%".contains(first)
+        else { return text }
+        return " " + text
+    }
+
     /// Appends the selected text from the front app to a prompt, verbatim, so the model
     /// never gets the chance to alter an error message or a piece of code.
     public static func attach(selection: String?, to prompt: String) -> String {
