@@ -37,6 +37,24 @@ enum Settings {
         set { defaults.set(newValue, forKey: "pauseMedia") }
     }
 
+    /// Off by default. When on and a key is saved, Prompt-style dictations are rewritten by
+    /// Claude (see ClaudeRewriter). The key itself lives in the Keychain, never here.
+    static var useClaude: Bool {
+        get { defaults.bool(forKey: "useClaude") }
+        set { defaults.set(newValue, forKey: "useClaude") }
+    }
+
+    static var claudeModel: ClaudeModel {
+        get { defaults.string(forKey: "claudeModel").flatMap(ClaudeModel.init(rawValue:)) ?? .opus }
+        set { defaults.set(newValue.rawValue, forKey: "claudeModel") }
+    }
+
+    /// Off by default: Claude adds questions about missing details below the prompt.
+    static var claudeSuggestContext: Bool {
+        get { defaults.bool(forKey: "claudeSuggestContext") }
+        set { defaults.set(newValue, forKey: "claudeSuggestContext") }
+    }
+
     /// Off by default. See TestLog.
     static var keepTestLog: Bool {
         get { defaults.bool(forKey: "keepTestLog") }

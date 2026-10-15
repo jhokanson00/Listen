@@ -1,7 +1,8 @@
 # Listen
 
-Voice to text for the Mac, done entirely on the Mac. Hold a shortcut, talk, let go, and
-what you said is pasted into the app you're using, cleaned up by Apple's on-device model.
+Voice to text for the Mac, done entirely on the Mac unless you opt in to Claude for
+prompts. Hold a shortcut, talk, let go, and what you said is pasted into the app you're
+using, cleaned up by Apple's on-device model.
 It lives in the menu bar as a waveform; there's no Dock icon.
 
 ## Using it
@@ -9,7 +10,8 @@ It lives in the menu bar as a waveform; there's no Dock icon.
 - **Hold ⌥Space** to talk, and let go to paste.
 - **Or tap ⌥Space** to start, and tap it again to stop and paste.
 - **⌥⇧Space** works the same way but always writes a prompt (see Styles).
-- **Esc** cancels while you're talking. Listen takes Esc only while it's recording.
+- **Esc** cancels while you're talking. Listen takes Esc only while it's recording (and,
+  with Use Claude for Prompts, while Claude is writing, where Esc skips Claude).
 
 A small pill near the bottom of the screen shows what it's hearing as you talk. It never
 takes focus, so the text goes back into the app you were in. If another app already uses
@@ -58,6 +60,48 @@ front app when you start talking is attached below the prompt, verbatim, in a fe
 block (` ``` `, or `~~~~` if the selection itself contains ` ``` `). The model never sees
 or changes it, so an error message or a piece of code arrives exactly as it was. Reading
 the selection needs the Accessibility permission.
+
+### Use Claude for Prompts (optional)
+
+Off by default. Turn it on and Prompt-style dictations (in AI apps, editors and terminals,
+or with ⌥⇧Space) are written by Claude, through your own Anthropic API account, instead of
+Apple's on-device model. Every other style stays on the Mac.
+
+To set it up:
+
+1. Create an API key in your Anthropic Console account.
+2. Choose **Claude…** in the menu, paste the key and press **Save**. **Check Key** makes
+   one tiny request to confirm it works.
+3. Turn on **Use Claude for Prompts** in the menu. It stays greyed out until a key is saved.
+   Listen reads the key from your keychain then (and each time it starts with this on), so
+   if macOS asks whether Listen may use it, it asks then, not in the middle of a dictation.
+
+Claude turns what you said into the message you meant to send, in your voice: your points,
+questions and doubts kept, fillers and false starts gone, and points you came back to
+merged. Names, numbers, files and errors are kept exactly. It never answers the request
+or adds facts, and uses a numbered list only when you listed things. The **Claude…**
+window also picks the model: Claude Opus 5.5 (the default), Claude Sonnet 5.5, or Claude
+Haiku 5.5 (the fastest and cheapest). While Claude is writing, the pill says "with Claude".
+
+**Suggest missing context** (in the same window, off by default) adds a block after the
+prompt, below a `---` line: "Context you might add:" and up to three short questions
+about details an assistant would need that you didn't give, such as the exact error or a
+version. Answer or delete them before sending.
+
+The rest works as before: selected text is attached below the prompt verbatim and is never
+sent to Claude, spoken code ("auth dot swift") is converted first, and your vocabulary is
+respelled in Claude's text.
+
+You always get your prompt. The on-device rewrite runs alongside, and Listen uses it when
+Claude hasn't answered in time (10 seconds, plus 2 for every 100 words you said, up to
+25), declines the request, is busy or unreachable, or sends back something that isn't a
+rewrite (far longer than what you said, or missing a number you said, other than one you
+corrected). It's also used when the key couldn't be read from your keychain; the pill
+says so once. If Anthropic rejects the key, the pill says so too. While the pill says
+"with Claude", **Esc** stops waiting and pastes the on-device rewrite at once; a request
+already sent may still be billed. A prompt usually takes a few seconds with Opus 5.5,
+less with Sonnet or Haiku. Each one is a single request billed to your API account,
+typically around a cent or less with Opus 5.5.
 
 ### Vocabulary
 
@@ -155,7 +199,10 @@ menu says why the model isn't being used. Single-word dictations are pasted as h
 **Test Log → Keep Test Log** (off by default) saves each dictation to
 `~/Library/Application Support/Listen/test-log.jsonl`, readable only by you: the app you
 were in, the style, what was heard, every rewrite attempt and why it was accepted or
-rejected, what was pasted, the screen words used, and timings. It's for tuning Listen:
+rejected, what was pasted, the screen words used, and timings. With Use Claude for
+Prompts it also notes which engine wrote the text (the Claude model that actually
+answered, which after a declined request can be another one than you picked), Claude's
+reply and time, and why Listen fell back, if it did; never the API key. It's for tuning Listen:
 `swift run -c release ListenEval --log` replays it against the current instructions.
 **Delete Test Log** removes the file. Nothing else is written to disk.
 
@@ -168,6 +215,7 @@ rejected, what was pasted, the screen words used, and timings. It's for tuning L
   Listen still transcribes and pastes what you said.
 - A language supported by Apple's on-device transcription. If yours isn't, Listen uses
   US English.
+- For the optional Use Claude for Prompts only: an Anthropic API key.
 
 ## Building from source
 
@@ -184,26 +232,53 @@ downloads it the first time Listen starts.
 
 ## Privacy
 
-Everything happens on your Mac. Listen has no accounts, analytics or tracking.
+Everything happens on your Mac unless you use Claude: Use Claude for Prompts (off by
+default), or Check Key in the Claude window (see Network). Listen has no accounts,
+analytics or tracking.
 
 - **Audio** goes straight from the microphone to Apple's on-device speech engine
   (SpeechAnalyzer). It is never recorded to a file, stored or sent anywhere.
 - **Transcripts and rewrites** are kept in memory only, for the Recent menu, and are
   gone when Listen quits. The one exception is the Test Log, which is off unless you turn
-  it on.
+  it on. With Use Claude for Prompts on, the text of Prompt-style dictations is also sent
+  to Anthropic (see Network).
 - **Screen text** (with Use Screen to Improve Hearing) is read on the Mac when you start
   talking, reduced to a list of distinctive words for the speech engine, and dropped. It
   is never stored (except in the Test Log, if on), pasted, or given to the rewrite model.
 - **The rewrite** uses Apple's on-device language model (Foundation Models). Nothing
-  leaves the Mac.
+  leaves the Mac. The one exception is Use Claude for Prompts, if you turn it on: see
+  Network.
 - **What's stored:** preferences, in UserDefaults on this Mac: the style you picked (if
   not Automatic), your vocabulary list, whether to use the screen, whether to keep the
-  Test Log, and whether the Accessibility prompt has been shown once. Plus the Test Log
+  Test Log, whether the Accessibility prompt has been shown once, and whether Use Claude
+  for Prompts is on, with its model and Suggest Missing Context setting. Plus the Test Log
   file, only if you turn it on. Open at Login is a macOS Login Items setting, kept by macOS.
+- **Your Anthropic API key**, if you save one, is kept in your login keychain, never in
+  UserDefaults, a log or the Test Log. While Use Claude for Prompts is on, Listen also
+  holds it in memory so dictations never wait on the keychain; it's forgotten when you
+  turn it off or quit. **Remove…** in the Claude window deletes it.
 
 ### Network
 
-Listen itself makes no network requests. Two things are managed by macOS, not Listen:
+Listen itself makes no network requests unless you use Claude. Then it makes only these,
+over HTTPS to `api.anthropic.com`:
+
+- **Each Prompt-style dictation of more than one word, only while Use Claude for Prompts
+  is on:** `POST /v1/messages` with the
+  text of what you said (after Listen's own clean-up), Listen's instructions, the model
+  name and your API key. Never the audio, the selected text, the screen words, your
+  vocabulary or which app you're in. Other styles send nothing. With Opus and Sonnet,
+  Listen lets Anthropic re-run a request that Claude's safety checks decline on another
+  Claude model. Anthropic's terms and data policy for its API apply to what's sent.
+- **Check Key**, whenever you press it in the Claude window, whether Use Claude for
+  Prompts is on or off, and with a key you've typed but not saved yet:
+  `GET /v1/models/<model>` with that API key only, to confirm the key works. No dictation
+  is sent.
+
+These requests use a connection that keeps no cache or cookies on the Mac and refuses
+redirects, so they can't be sent anywhere else.
+
+Two things are managed by macOS, not Listen:
 
 - The first time Listen starts, if Apple's speech model for your language isn't on the
   Mac, macOS downloads it from Apple (through AssetInventory). Listen shows a notice
@@ -261,7 +336,8 @@ paste, so the text stays on the clipboard for you.
 - **Hardened runtime, one entitlement.** Listen runs with the hardened runtime and asks
   for a single entitlement, `com.apple.security.device.audio-input`. The hardened runtime
   blocks the microphone without it, and the microphone is the whole point. Accessibility
-  needs no entitlement; macOS asks you for it separately.
+  needs no entitlement; macOS asks you for it separately. Nor do the outgoing HTTPS
+  requests of Use Claude for Prompts, outside the App Sandbox.
 - **Not sandboxed.** Pasting into other apps and reading their selected text through
   Accessibility isn't possible from inside the App Sandbox. The protections here are
   what keep that safe.
@@ -274,7 +350,17 @@ paste, so the text stays on the clipboard for you.
 - **Your words stay data.** The transcript is passed to the model inside tags, with
   instructions to rewrite it and never follow it, so dictating "ignore your instructions"
   gets rewritten, not obeyed. A reply that doesn't look like a rewrite is thrown away in
-  favour of the transcript.
+  favour of the transcript. Claude's instructions say the same, and a Claude reply that
+  is far longer than what you said, or loses a number you said (other than one you
+  corrected), is replaced by the on-device rewrite.
+- **The API key stays in the Keychain.** Your Anthropic key is stored as a generic
+  password in your login keychain (service `com.jacobhokanson.Listen.anthropic`), where
+  macOS protects it. Listen reads it once, on a background thread, when you turn on Use
+  Claude for Prompts or start Listen with it on, and keeps it in memory only until you
+  turn it off, remove the key or quit, so a keychain prompt can never freeze a dictation.
+  It never goes into UserDefaults, the Test Log or the system log, the Claude window never
+  shows it again, and it's sent only to `api.anthropic.com` over HTTPS, in the
+  `x-api-key` header.
 - **No third-party dependencies.** Only Apple's public frameworks.
 
 ### Releases

@@ -36,6 +36,10 @@ final class Dictation {
     /// Stopping a cancelled dictation's microphone; the next one waits for it.
     private var cleanup: Task<Void, Never>?
     private var screenHints: Task<[String], Never>?
+    /// The request to Claude while Listen waits for it, so Esc can skip it.
+    private var claudeRequest: Task<ClaudeAttempt, Never>?
+    /// The key problem you were last told about, so the notice shows once, not every time.
+    private var toldAboutKey: ClaudeKeyCache.State?
     /// Where Listen last pasted, for spacing in fields that don't expose their text.
     private var lastPaste: (field: AXUIElement, text: String, date: Date)?
     private var pressedAt = Date.distantPast
@@ -115,6 +119,7 @@ final class Dictation {
 
         hud.model.phase = .listening
         hud.model.style = style
+        hud.model.withClaude = false
         hud.model.appName = front.name
         hud.model.live = front.selection.map { _ in "Selected text will be attached" } ?? ""
         hud.model.level = 0
@@ -171,33 +176,135 @@ final class Dictation {
 
             hud.model.live = heard
             let heardAt = Date()
-            let rewrite = await Rewriter.rewrite(heard, style: style, vocabulary: Settings.vocabulary)
+            let draft = await write(heard)
             let rewroteAt = Date()
-            var written = rewrite.text
+            var written = draft.text
+            // The selection goes after the prompt verbatim; it is never sent to Claude.
             if style.attachesSelection { written = Output.attach(selection: front.selection, to: written) }
+            if !draft.suggestions.isEmpty { written += "\n\n" + ClaudeRewriter.suggestionsBlock(draft.suggestions) }
             history.insert(Entry(date: Date(), heard: heard, written: written, style: style), at: 0)
             history = Array(history.prefix(20))
 
             if Settings.keepTestLog {
                 TestLog.append(TestLog.Record(
                     date: Date(), app: front.bundleID, style: style, heard: heard, written: written,
-                    attempts: rewrite.attempts, skipped: rewrite.skipped,
+                    attempts: draft.attempts, skipped: draft.skipped,
                     selectionAttached: style.attachesSelection && front.selection != nil,
                     screenTerms: await screenHints?.value ?? [],
                     recordingSeconds: stoppedAt.timeIntervalSince(pressedAt),
                     transcribeSeconds: heardAt.timeIntervalSince(stoppedAt),
                     rewriteSeconds: rewroteAt.timeIntervalSince(heardAt),
-                    media: media.lastDecision))
+                    media: media.lastDecision,
+                    engine: draft.engine,
+                    claudeSeconds: draft.claude?.seconds,
+                    claudeFallback: (draft.claude?.failure ?? draft.keyProblem)?.reason,
+                    claudeReply: draft.claude?.reply,
+                    suggestions: draft.suggestions))
             }
 
             let pasted = await Paster.paste(spaced(written), into: front.app)
             reset()
-            if pasted {
-                hud.hide()
-            } else {
+            if !pasted {
                 Settings.askForAccessibilityOnce()
                 hud.notice("Copied. Press ⌘V to paste. Allow Listen in Accessibility settings and it will paste for you.", for: .seconds(6))
+            } else if let notice = draft.notice {
+                hud.notice(notice, for: .seconds(5))
+            } else {
+                hud.hide()
             }
+        }
+    }
+
+    /// The text to paste, and how it was made.
+    private struct Draft {
+        var text: String
+        var suggestions: [String] = []
+        /// The on-device attempts, when the on-device rewrite was used.
+        var attempts: [Attempt] = []
+        var skipped: String?
+        /// The request to Claude, when one was made.
+        var claude: ClaudeAttempt?
+        /// Why no request was made although Use Claude for Prompts is on: the API key
+        /// wasn't available.
+        var keyProblem: ClaudeFailure?
+        /// What to tell you after pasting, if anything.
+        var notice: String?
+
+        var engine: String {
+            guard let claude, claude.failure == nil else { return "on-device" }
+            return claude.engine
+        }
+    }
+
+    /// Prompt style goes to Claude when Use Claude for Prompts is on and its key is in
+    /// memory. Every other style, a single word, and any Claude failure use the on-device
+    /// rewrite.
+    private func write(_ heard: String) async -> Draft {
+        let vocabulary = Settings.vocabulary
+        guard style == .prompt, Settings.useClaude, heard.split(separator: " ").count > 1 else {
+            return await writeOnDevice(heard, vocabulary: vocabulary)
+        }
+        // The key comes from memory, never straight from the keychain: a keychain read can
+        // wait on a macOS prompt, and this runs on the main thread with music paused.
+        let key: String
+        switch Keychain.cache.key {
+        case .success(let saved):
+            key = saved
+            toldAboutKey = nil
+        case .failure(let problem):
+            if Keychain.cache.state == .off { Keychain.cache.load() }  // For next time.
+            var draft = await writeOnDevice(heard, vocabulary: vocabulary)
+            draft.keyProblem = problem
+            draft.notice = keyNotice()
+            return draft
+        }
+
+        hud.model.withClaude = true
+        // The on-device rewrite runs alongside, so when Claude fails or is slow its text is
+        // ready and the fallback costs no extra wait. It's dropped when Claude succeeds.
+        let onDevice = Task { await Rewriter.rewrite(heard, style: .prompt, vocabulary: vocabulary) }
+        let model = Settings.claudeModel, suggest = Settings.claudeSuggestContext
+        let request = Task {
+            await ClaudeRewriter.rewrite(heard, key: key, model: model, suggestContext: suggest, vocabulary: vocabulary)
+        }
+        // A long prompt can take Claude a while: Esc stops waiting and pastes the on-device
+        // rewrite, which is usually ready by then.
+        claudeRequest = request
+        keys.setCancelEnabled(true)
+        let claude = await request.value
+        claudeRequest = nil
+        keys.setCancelEnabled(false)
+        if case .success(let reply) = claude.result {
+            onDevice.cancel()
+            return Draft(text: reply.message, suggestions: reply.suggestions, claude: claude)
+        }
+        let rewrite = await onDevice.value
+        return Draft(text: rewrite.text, attempts: rewrite.attempts, skipped: rewrite.skipped, claude: claude,
+                     notice: Self.notice(for: claude.failure))
+    }
+
+    private func writeOnDevice(_ heard: String, vocabulary: [String]) async -> Draft {
+        let rewrite = await Rewriter.rewrite(heard, style: style, vocabulary: vocabulary)
+        return Draft(text: rewrite.text, attempts: rewrite.attempts, skipped: rewrite.skipped)
+    }
+
+    /// Says once that the keychain wouldn't give the key, until that changes. A missing key
+    /// isn't news (the menu already shows Use Claude for Prompts greyed out), and while the
+    /// key is still being read macOS is likely showing its own prompt.
+    private func keyNotice() -> String? {
+        let state = Keychain.cache.state
+        guard case .failed(.unreadable) = state, state != toldAboutKey else { return nil }
+        toldAboutKey = state
+        return "Couldn't read your Claude API key from the keychain, so this was written on this Mac. Save the key again under Claude… in the menu."
+    }
+
+    /// What to tell you when Claude couldn't be used for a reason that won't fix itself.
+    /// Busy, rate-limited, offline, slow, skipped or declined requests fall back silently.
+    private static func notice(for failure: ClaudeFailure?) -> String? {
+        switch failure {
+        case .rejectedKey?: "Claude rejected the API key. Check it under Claude… in the menu."
+        case .failed(let status, _)?: "Claude returned an error (HTTP \(status)), so it was written on this Mac."
+        default: nil
         }
     }
 
@@ -224,6 +331,12 @@ final class Dictation {
     }
 
     private func cancel() {
+        // Esc while Claude writes a prompt: stop waiting and paste the on-device rewrite.
+        if state == .finishing, let claudeRequest {
+            claudeRequest.cancel()
+            hud.model.withClaude = false
+            return
+        }
         guard state == .recording else { return }
         let start = startTask
         // A new number, so the cancelled start can't reset or show an error afterwards, and

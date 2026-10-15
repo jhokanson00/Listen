@@ -14,6 +14,8 @@ final class HUDModel {
     var phase: Phase = .listening
     var style: Style = .clean
     var appName = ""
+    /// Claude is writing this one, so its text is on its way to Anthropic.
+    var withClaude = false
     var live = ""
     var level: Float = 0
 }
@@ -97,7 +99,10 @@ private struct HUDView: View {
     private var title: String {
         switch model.phase {
         case .listening: "Listening · \(model.style.title) for \(model.appName)  ·  Esc to cancel"
-        case .rewriting: "Writing \(model.style.title.lowercased())…"
+        case .rewriting:
+            model.withClaude
+                ? "Writing \(model.style.title.lowercased()) with Claude…  ·  Esc to skip Claude"
+                : "Writing \(model.style.title.lowercased())…"
         case .notice: "Listen"
         }
     }
