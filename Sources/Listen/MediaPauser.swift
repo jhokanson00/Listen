@@ -12,7 +12,9 @@ import ListenKit
 ///    control, so Listen presses it again to put it back.
 /// 2. Otherwise press the Play/Pause key. macOS sends it to its "Now Playing" app, which
 ///    another app can claim, so if nothing went quiet Listen presses it again to undo.
-/// 3. Silence whatever still plays with a muted tap (Silencer) until you finish.
+/// 3. Silence whatever still plays with a muted tap (Silencer) until you finish. The tap
+///    starts alongside steps 1 and 2 and is lifted if they pause everything, so music they
+///    miss isn't heard for the second or two their checks take.
 /// Resuming follows the same rules as pausing: the control's label, or the same "still
 /// paused" level.
 /// Needs Accessibility (controls and key) and System Audio Recording (measuring, muting).
@@ -29,14 +31,17 @@ final class MediaPauser {
     }
 
     private enum Paused {
-        /// `flips`: the control's label turned from "Pause" to "Play" when pressed, so
-        /// reading it later says whether the music is still paused.
-        case control(PlayerControls.Control, player: Player, quiet: Float, flips: Bool)
+        /// `playingLabel`: what the control said while the music played, kept only if
+        /// pressing it changed that ("Pause" to "Play"). Reading it later then says whether
+        /// the music is still paused; nil means listen instead.
+        case control(PlayerControls.Control, player: Player, quiet: Float, playingLabel: String?)
         /// `verified` stays false until Listen has heard whether the key reached `player`.
         case key(player: Player, quiet: Float, verified: Bool, pressedAt: ContinuousClock.Instant)
     }
 
     /// A resume that hasn't pressed anything yet can be taken over by the next dictation.
+    /// Once it has, nothing cancels it: the next dictation waits for it to finish instead,
+    /// so none of its presses can land on that dictation.
     private final class Resuming {
         let state: Paused
         var task: Task<Void, Never>?
@@ -46,9 +51,12 @@ final class MediaPauser {
         init(_ state: Paused) { self.state = state }
     }
 
-    /// How much quieter than before counts as paused. A paused player is silent; a tenth
-    /// leaves room for a quiet second tab in the same browser.
+    /// How much quieter than before counts as paused, for a native player: a paused one is
+    /// silent, so a tenth is plenty.
     private static let pausedRatio: Float = 0.1
+    /// The same for a browser, whose tabs share one measurement (and Safari's, all of
+    /// WebKit's): another tab playing more quietly mustn't hide that the music paused.
+    private static let sharedPausedRatio: Float = 0.25
     private static let firstListen = Duration.milliseconds(300)
     /// Players take a moment to stop.
     private static let reaction = Duration.milliseconds(400)
@@ -73,15 +81,31 @@ final class MediaPauser {
             return
         }
         lastDecision = ""
-        // A dictation started while the last one's resume was still waiting: the music
-        // is still paused, so keep it that way instead of looking for it again.
         if let pending = resuming {
+            if pending.pressed {
+                // The last dictation's resume has started pressing, so the music may be
+                // starting again. Let it finish, then look afresh. Cancelled now, a press
+                // that failed would leave the music paused with nothing to restart it, or
+                // its fallback key could land after this dictation had listened.
+                lastDecision = "waited for the last dictation's resume, "
+                work = Task {
+                    await pending.task?.value
+                    // The player takes a moment to start again.
+                    try? await Task.sleep(for: Self.reaction)
+                    guard !Task.isCancelled else { return }
+                    let players = Self.players()
+                    note("media apps making sound: \(players.count)")
+                    guard !players.isEmpty else { return }
+                    await silence(players, front: front, alreadyPaused: false)
+                }
+                return
+            }
+            // A dictation started while the last one's resume was still waiting: the music
+            // is still paused, so keep it that way instead of looking for it again.
             pending.task?.cancel()
             resuming = nil
-            if !pending.pressed {
-                paused = pending.state
-                lastDecision = "kept paused from the last dictation, "
-            }
+            paused = pending.state
+            lastDecision = "kept paused from the last dictation, "
         }
         let players = Self.players()
         lastDecision += "media apps making sound: \(players.count)"
@@ -101,74 +125,85 @@ final class MediaPauser {
             .map { (player: $0.0, peak: $0.1) }
         guard !playing.isEmpty, !Task.isCancelled else { return }
 
+        // 3 starts now, while 1 and 2 are pressed and checked: if they miss, the music
+        // would otherwise play out loud (into the microphone, on speakers) for the second
+        // or two their checks take. Paused music is silent anyway.
+        async let muting = mute()
+        if !alreadyPaused { playing = await pausePlayers(playing, front: front) }
+        let problem = await muting
+        guard !Task.isCancelled else { return }
+        if playing.isEmpty {
+            // Everything paused, so nothing needs muting after all.
+            silencer?.stop()
+            silencer = nil
+        } else {
+            note(problem.map { ", mute \($0)" } ?? ", muted")
+        }
+    }
+
+    /// Steps 1 and 2. Returns the players still playing; check for cancellation after.
+    private func pausePlayers(_ playing: [(player: Player, peak: Float)], front: pid_t?) async
+        -> [(player: Player, peak: Float)] {
+        var playing = playing
+
         // 1. A playing app's own Pause control.
-        if !alreadyPaused {
-            let candidates = playing.map(\.player)
-            let found = await Self.offMain { () -> (Int, PlayerControls.Control)? in
-                for (index, player) in candidates.enumerated() {
-                    if let app = player.app, let control = PlayerControls.find(.pause, inApp: app, front: front) {
-                        return (index, control)
-                    }
+        let candidates = playing.map(\.player)
+        let found = await Self.offMain { () -> (Int, PlayerControls.Control, String?)? in
+            for (index, player) in candidates.enumerated() {
+                if let app = player.app, let control = PlayerControls.find(.pause, inApp: app, front: front) {
+                    return (index, control, control.label)
                 }
-                return nil
             }
-            guard !Task.isCancelled else { return }
-            if let found {
-                let (index, control) = found
-                let target = playing[index]
-                // Recorded before pressing, so a dictation that ends meanwhile still resumes.
-                paused = .control(control, player: target.player, quiet: Self.quiet(target.peak), flips: true)
-                _ = await Self.offMain { control.press() }
-                if !(await wentQuiet([target], after: "pressed \(control.app)'s Pause")).isEmpty {
-                    let label = await Self.offMain { control.label }
-                    guard !Task.isCancelled else { return }
-                    paused = .control(control, player: target.player, quiet: Self.quiet(target.peak),
-                                      flips: label.map { !$0.hasPrefix("pause") } ?? false)
-                    playing.remove(at: index)
-                } else {
-                    guard !Task.isCancelled else { return }
-                    // Something else's Pause button. Put it back if the press changed it.
-                    let label = await Self.offMain { control.label }
-                    guard !Task.isCancelled else { return }
-                    if let label, !label.hasPrefix("pause") { _ = await Self.offMain { control.press() } }
-                    guard !Task.isCancelled else { return }
-                    paused = nil
-                    note(", not the music: pressed again")
-                }
+            return nil
+        }
+        guard !Task.isCancelled else { return playing }
+        if let found {
+            let (index, control, before) = found
+            let target = playing[index]
+            let quiet = Self.quiet(target.peak, target.player)
+            // Recorded before pressing, so a dictation that ends meanwhile still resumes: by
+            // the label if it's one that changes when pressed ("Pause"), otherwise by
+            // listening (a "Toggle Playback" item reads the same either way).
+            let changes = before.map { PlayerControls.isMediaLabel($0, .pause) } ?? false
+            paused = .control(control, player: target.player, quiet: quiet, playingLabel: changes ? before : nil)
+            _ = await Self.offMain { control.press() }
+            let stopped = !(await wentQuiet([target], after: "pressed \(control.app)'s Pause")).isEmpty
+            guard !Task.isCancelled else { return playing }
+            let after = await Self.offMain { control.label }
+            guard !Task.isCancelled else { return playing }
+            if stopped {
+                // A control whose label stays the same ("Toggle Playback") can't say later
+                // whether the music is still paused, so the resume listens instead.
+                let flips = before != nil && after != nil && after != before
+                paused = .control(control, player: target.player, quiet: quiet, playingLabel: flips ? before : nil)
+                playing.remove(at: index)
+            } else {
+                // Something else's Pause button. Put it back if the press changed it.
+                if let after, !after.hasPrefix("pause") { _ = await Self.offMain { control.press() } }
+                guard !Task.isCancelled else { return playing }
+                paused = nil
+                note(", not the music: pressed again")
             }
         }
 
         // 2. The Play/Pause key.
-        if !alreadyPaused, paused == nil {
-            guard !Task.isCancelled else { return }
-            let first = playing[0]
-            Self.pressPlayPause()
-            paused = .key(player: first.player, quiet: Self.quiet(first.peak), verified: false, pressedAt: .now)
-            let stopped = await wentQuiet(playing, after: "pressed Play/Pause")
-            guard !Task.isCancelled else { return }
-            if let index = stopped.first {
-                let target = playing[index]
-                paused = .key(player: target.player, quiet: Self.quiet(target.peak), verified: true, pressedAt: .now)
-                playing.remove(at: index)
-            } else {
-                Self.pressPlayPause()  // It reached some other app: undo that.
-                paused = nil
-                note(", key went elsewhere: pressed again")
-            }
+        guard paused == nil, !Task.isCancelled else { return playing }
+        let first = playing[0]
+        Self.pressPlayPause()
+        paused = .key(player: first.player, quiet: Self.quiet(first.peak, first.player), verified: false, pressedAt: .now)
+        let stopped = await wentQuiet(playing, after: "pressed Play/Pause")
+        guard !Task.isCancelled else { return playing }
+        if let index = stopped.first {
+            let target = playing[index]
+            paused = .key(player: target.player, quiet: Self.quiet(target.peak, target.player),
+                          verified: true, pressedAt: .now)
+            playing.remove(at: index)
+        } else {
+            Self.pressPlayPause()  // It reached some other app: undo that.
+            paused = nil
+            note(", key went elsewhere: pressed again")
         }
-
-        // 3. Silence whatever still plays until the dictation ends.
-        guard !playing.isEmpty else { return }
-        let started = await Silencer.start()
-        guard let started else { note(", mute timed out"); return }
-        if Task.isCancelled { started.stop(); return }
-        if let failure = started.failure {
-            started.stop()
-            note(", mute failed: \(failure)")
-            return
-        }
-        silencer = started
-        note(", muted")
+        return playing
     }
 
     /// Waits for the players to react, then listens again. The indices of those that went
@@ -179,7 +214,21 @@ final class MediaPauser {
         let levels = await Self.measure(players.map(\.player), for: Self.checkListen)
         guard !Task.isCancelled else { return [] }
         note(", \(action), then " + Self.describe(players.map(\.player), levels))
-        return players.indices.filter { levels[$0].peak <= Self.quiet(players[$0].peak) }
+        return players.indices.filter { levels[$0].peak <= Self.quiet(players[$0].peak, players[$0].player) }
+    }
+
+    /// Starts the muted tap and keeps it in `silencer` as soon as it runs, so a dictation
+    /// that ends meanwhile unmutes at once. Says why it couldn't mute, if it couldn't.
+    private func mute() async -> String? {
+        guard let started = await Silencer.start() else { return "timed out" }
+        if let failure = started.failure {
+            started.stop()
+            return "failed: \(failure)"
+        }
+        // The dictation ended while the tap was starting: resume() has already run.
+        guard !Task.isCancelled else { started.stop(); return nil }
+        silencer = started
+        return nil
     }
 
     /// Call when the dictation is pasted or cancelled.
@@ -195,8 +244,9 @@ final class MediaPauser {
         resuming = pending
     }
 
-    /// Starts the music again if it's still paused. pause() cancels this when the next
-    /// dictation starts first, so it checks for that before every press.
+    /// Starts the music again if it's still paused. Until it presses, pause() may cancel
+    /// this when the next dictation starts first, so it checks for that before pressing;
+    /// after that nothing cancels it.
     private func restart(_ pending: Resuming) async {
         defer { if resuming === pending { resuming = nil } }
         switch pending.state {
@@ -219,16 +269,17 @@ final class MediaPauser {
             pending.pressed = true
             Self.pressPlayPause()
 
-        case .control(let control, let player, let quiet, let flips):
+        case .control(let control, let player, let quiet, let playingLabel):
             // A moment's wait, so a dictation started straight away keeps the music paused.
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            if flips, let label = await Self.offMain({ control.label }) {
-                // It reads "Play" unless you started the music again yourself.
-                guard !Task.isCancelled, !label.hasPrefix("pause") else { return }
+            if let playingLabel, let label = await Self.offMain({ control.label }) {
+                // It reads as it did while playing only if you started the music again.
+                guard !Task.isCancelled, label != playingLabel else { return }
                 pending.pressed = true
                 if await Self.offMain({ control.press() }) { return }
-                guard !Task.isCancelled else { return }
+                // The control didn't take the press, so the music is still paused and the
+                // next dictation may take it over again.
                 pending.pressed = false
             }
             // The control is gone, or its label doesn't say: decide by listening.
@@ -255,15 +306,17 @@ final class MediaPauser {
         silencer = nil
         var state = paused
         paused = nil
-        if let pending = resuming {
+        // A resume that has started pressing is left to finish; one still waiting is done
+        // here instead, without the wait.
+        if let pending = resuming, !pending.pressed {
             pending.task?.cancel()
             resuming = nil
-            if !pending.pressed { state = pending.state }
+            state = pending.state
         }
         // The control has a short Accessibility timeout, so this can't hold up quitting.
         switch state {
-        case .control(let control, _, _, let flips)?:
-            if flips, let label = control.label, label.hasPrefix("pause") { break }  // Playing again.
+        case .control(let control, _, _, let playingLabel)?:
+            if let playingLabel, let label = control.label, label == playingLabel { break }  // Playing again.
             if !control.press() { Self.pressPlayPause() }
         case .key?: Self.pressPlayPause()
         case nil: break
@@ -310,7 +363,10 @@ final class MediaPauser {
         }
     }
 
-    private static func quiet(_ peak: Float) -> Float { max(ProcessTap.threshold, peak * pausedRatio) }
+    /// The level at or below which `player` counts as paused, given how loud it was.
+    private static func quiet(_ peak: Float, _ player: Player) -> Float {
+        max(ProcessTap.threshold, peak * (player.native ? pausedRatio : sharedPausedRatio))
+    }
 
     private static func describe(_ players: [Player], _ levels: [(peak: Float, failure: String?)]) -> String {
         zip(players, levels).map { player, level in
