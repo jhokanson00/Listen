@@ -1,5 +1,8 @@
 import AppKit
 import ListenKit
+import os
+
+private let log = Logger(subsystem: "com.jacobhokanson.Listen", category: "dictation")
 
 /// One finished dictation, kept in memory only so you can paste or copy it again.
 struct Entry {
@@ -100,6 +103,7 @@ final class Dictation {
 
         let app = NSWorkspace.shared.frontmostApplication
         style = forcePrompt ? .prompt : Settings.style(forBundleID: app?.bundleIdentifier)
+        FrontApp.exposeText(of: app)
         front = FrontApp.current(readSelection: style.attachesSelection)
         pressedAt = Date()
         state = .recording
@@ -199,6 +203,11 @@ final class Dictation {
         }
         let result = Output.spaced(text, after: previous)
         if let field { lastPaste = (field, result, Date()) }
+        // What the spacing check could see, never the text itself.
+        let kind = previous.map { $0.isWhitespace ? "space" : $0.isLetter || $0.isNumber ? "word" : "punctuation" } ?? "none"
+        log.info("""
+            spacing in \(self.front.bundleID ?? "?", privacy: .public): field \(field != nil ? "found" : "missing", privacy: .public),             characters \(field.flatMap(FrontApp.characterCount(of:)).map(String.init) ?? "unknown", privacy: .public),             before cursor \(kind, privacy: .public), added space \(result != text, privacy: .public)
+            """)
         return result
     }
 

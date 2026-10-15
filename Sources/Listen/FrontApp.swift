@@ -25,6 +25,18 @@ struct FrontApp {
         return FrontApp(app: app, selection: selected as? String)
     }
 
+    /// Electron apps (Claude, Slack, VS Code…) and Chromium browsers hide their text from
+    /// Accessibility until asked. This asks, once per running app; native apps ignore it.
+    /// Called when recording starts so the text is readable by the time Listen pastes.
+    @MainActor static func exposeText(of app: NSRunningApplication?) {
+        guard let pid = app?.processIdentifier, AXIsProcessTrusted(), !exposed.contains(pid) else { return }
+        exposed.insert(pid)
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString,
+                                     kCFBooleanTrue)
+    }
+
+    @MainActor private static var exposed = Set<pid_t>()
+
     /// The text field that has keyboard focus in an app, through Accessibility.
     static func focusedField(in app: NSRunningApplication?) -> AXUIElement? {
         guard let pid = app?.processIdentifier, AXIsProcessTrusted() else { return nil }
