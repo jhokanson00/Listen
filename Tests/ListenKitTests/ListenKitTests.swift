@@ -40,6 +40,12 @@ import Testing
         #expect(Output.tidy("I need to see what happens.", transcript: long) == nil)
     }
 
+    @Test func rejectsDroppedNumbers() {
+        let said = "Um, what if I'm looking at, like I've got 3 screens. What if I'm looking at one of the screens with the issue?"
+        #expect(Output.tidy("What if I'm looking at one of the screens with the issue?", transcript: said) == nil)
+        #expect(Output.tidy("I've got 3 screens. What if I'm looking at the one with the issue?", transcript: said) != nil)
+    }
+
     @Test func keepsRefusalTheSpeakerSaid() {
         let said = "I'm sorry I can't make it tonight"
         #expect(Output.tidy("I'm sorry, I can't make it tonight.", transcript: said) == "I'm sorry, I can't make it tonight.")

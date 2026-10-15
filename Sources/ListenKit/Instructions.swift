@@ -18,6 +18,8 @@ public enum Instructions {
         - Keep every point the speaker made, including thinking out loud and how they \
         concluded ("but I don't think so", "I checked and it's fine"). Never turn a \
         statement into a question, or a question into a statement.
+        - When the speaker restarts a sentence, keep any new detail from the abandoned \
+        part or an aside ("like I've got 3 screens").
         - Reply with the edited text only: no preamble, quotes, tags or notes.
         """
 

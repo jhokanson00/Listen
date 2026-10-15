@@ -43,6 +43,8 @@ public enum Output {
         // A question that comes back without a question mark was answered, not edited;
         // a question mark that wasn't spoken means a statement was turned into a question.
         if transcript.contains("?") != text.contains("?") { return nil }
+        // Every number that was said must survive; a missing one means a detail was lost.
+        if !Set(numbers(transcript)).isSubset(of: Set(numbers(text))) { return nil }
         // Much shorter means points were dropped, not just fillers.
         if spoken >= 12, Double(written) < Double(spoken) * 0.4 { return nil }
         return text
@@ -68,6 +70,13 @@ public enum Output {
         return lines.map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Numbers written as digits ("3", "10", "4.5").
+    private static func numbers(_ text: String) -> [String] {
+        text.split(whereSeparator: { !$0.isNumber && $0 != "." })
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+            .filter { !$0.isEmpty && $0.allSatisfy { $0.isNumber || $0 == "." } }
     }
 
     /// Lowercased stems of words of three or more letters, for comparing what was said and
