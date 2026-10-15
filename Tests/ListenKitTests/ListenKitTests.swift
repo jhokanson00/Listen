@@ -769,9 +769,9 @@ import Testing
         // dropped "I don't know." would pass with two sentences still missing.
         let said = cleaned("Is having the ICF credential in general settings the right place for it. I feel like, um, this is Yeah, I mean, maybe it is. I don't know. Just curious what you think.")
         #expect(repaired("Is having the ICF credential in general settings the right place for it?", said: said) == nil)
-        // A correction can't take back what was said after it.
-        #expect(repaired("The budget is 15,000.", said: "The budget is 50,000. Sorry, I mean 15,000. Can you update the sheet?")
-            == "The budget is 15,000. Can you update the sheet?")
+        // Repair stays out of any dictation that corrects itself, even where it could
+        // safely have put back what came after the correction: it falls back instead.
+        #expect(repaired("The budget is 15,000.", said: "The budget is 50,000. Sorry, I mean 15,000. Can you update the sheet?") == nil)
     }
 
     @Test func neverPutsBackWhatALaterCorrectionTookBack() {
@@ -814,5 +814,14 @@ import Testing
         #expect(repaired("Hi Tom,\n\nJacob here, the build is ready for review.\n\nCheers,\nJacob",
                          said: "Hi Tom, Jacob here, the build is ready for review. What do you think?")
             == "Hi Tom,\n\nJacob here, the build is ready for review. What do you think?\n\nCheers,\nJacob")
+    }
+}
+
+@Suite struct RepairStaysOutOfCorrections {
+    @Test func anyCorrectionLikePhraseBlocksRepair() {
+        #expect(Output.mayCorrectItself("The budget is 50,000. Book the venue. Hmm, rather 15,000."))
+        #expect(Output.mayCorrectItself("Ship it Friday. Oops, Monday."))
+        #expect(Output.mayCorrectItself("Use Postgres. Let me rephrase: use MySQL."))
+        #expect(!Output.mayCorrectItself("I feel like you could do it. Maybe I should keep it as it is. What do you think?"))
     }
 }

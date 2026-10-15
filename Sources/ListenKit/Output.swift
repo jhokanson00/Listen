@@ -159,6 +159,13 @@ public enum Output {
 
     // MARK: - Repair
 
+    /// Whether a dictation contains anything that might take back what came before it.
+    /// Deliberately broad: it only decides whether repair may run.
+    static func mayCorrectItself(_ text: String) -> Bool {
+        text.range(of: #"(?i)\b(?:actually|i mean|i meant|wait|sorry|oops|rather|instead|scratch|never ?mind|correction|make that|change that|let me (?:rephrase|start over|rethink)|or maybe|no,|nope|nah)\b"#,
+                   options: .regularExpression) != nil
+    }
+
     /// A rewrite rejected only for leaving something out, with the sentences it dropped
     /// put back from the transcript where they were said, lightly cleaned. The small model
     /// often returns a clean rewrite that skips one sentence, most often the closing
@@ -172,6 +179,10 @@ public enum Output {
     /// the result still fails any check.
     public static func repair(_ review: Review, transcript: String) -> String? {
         guard !review.rejections.isEmpty, review.rejections.allSatisfy(\.isMissingContent) else { return nil }
+        // Corrections come in endless phrasings, and putting back a sentence the speaker
+        // took back would paste what they said they didn't mean. So repair stays out of
+        // any dictation that sounds like it corrects itself; those fall back as before.
+        guard !mayCorrectItself(transcript) else { return nil }
         let said = pieces(of: transcript), written = pieces(of: review.text)
         guard said.count > 1, !written.isEmpty else { return nil }
         let (found, home, used) = align(said, written)
