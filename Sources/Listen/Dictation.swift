@@ -295,14 +295,14 @@ final class Dictation {
         let state = Keychain.cache.state
         guard case .failed(.unreadable) = state, state != toldAboutKey else { return nil }
         toldAboutKey = state
-        return "Couldn't read your Claude API key from the keychain, so this was written on this Mac. Save the key again under Claude… in the menu."
+        return "Couldn't read your Claude API key from the keychain, so this was written on this Mac. Save the key again under Claude Settings… in the menu."
     }
 
     /// What to tell you when Claude couldn't be used for a reason that won't fix itself.
     /// Busy, rate-limited, offline, slow, skipped or declined requests fall back silently.
     private static func notice(for failure: ClaudeFailure?) -> String? {
         switch failure {
-        case .rejectedKey?: "Claude rejected the API key. Check it under Claude… in the menu."
+        case .rejectedKey?: "Claude rejected the API key. Check it under Claude Settings… in the menu."
         case .failed(let status, _)?: "Claude returned an error (HTTP \(status)), so it was written on this Mac."
         default: nil
         }

@@ -89,9 +89,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         claude.isEnabled = hasKey
         claude.toolTip = hasKey
             ? "Sends the text of Prompt-style dictations to Anthropic for Claude to write the prompt. Audio and selected text stay on this Mac."
-            : "Save an Anthropic API key in Claude… first."
+            : "Save an Anthropic API key in Claude Settings… first."
         menu.addItem(claude)
-        menu.addItem(item("Claude…", #selector(showClaudeSettings)))
+        menu.addItem(item("Claude Settings…", #selector(showClaudeSettings)))
         let screen = item("Use Screen to Improve Hearing", #selector(toggleUseScreen))
         screen.state = Settings.useScreen ? .on : .off
         screen.toolTip = "Listens for unusual words shown in the front window on each display. Needs Accessibility. Nothing is kept."

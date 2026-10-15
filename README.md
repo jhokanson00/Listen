@@ -70,20 +70,21 @@ Apple's on-device model. Every other style stays on the Mac.
 To set it up:
 
 1. Create an API key in your Anthropic Console account.
-2. Choose **Claude…** in the menu, paste the key and press **Save**. **Check Key** makes
-   one tiny request to confirm it works.
-3. Turn on **Use Claude for Prompts** in the menu. It stays greyed out until a key is saved.
-   Listen reads the key from your keychain then (and each time it starts with this on), so
-   if macOS asks whether Listen may use it, it asks then, not in the middle of a dictation.
+2. Choose **Claude Settings…** in the menu, paste the key and press **Save Key**. Listen
+   checks the key with one tiny request and, if it works, switches Claude on.
+3. That's it. The switch is step 2 in the same window (**Use Claude to write prompts**)
+   and also in the menu as **Use Claude for Prompts**. Listen reads the key from your
+   keychain when it's switched on (and each time it starts with it on), so if macOS asks
+   whether Listen may use it, it asks then, not in the middle of a dictation.
 
 Claude turns what you said into the message you meant to send, in your voice: your points,
 questions and doubts kept, fillers and false starts gone, and points you came back to
 merged. Names, numbers, files and errors are kept exactly. It never answers the request
-or adds facts, and uses a numbered list only when you listed things. The **Claude…**
-window also picks the model: Claude Opus 5.5 (the default), Claude Sonnet 5.5, or Claude
+or adds facts, and uses a numbered list only when you listed things. The **Claude
+Settings…** window also picks the model: Claude Opus 5.5 (the default), Claude Sonnet 5.5, or Claude
 Haiku 5.5 (the fastest and cheapest). While Claude is writing, the pill says "with Claude".
 
-**Suggest missing context** (in the same window, off by default) adds a block after the
+**Add questions about details you left out** (in the same window, off by default) adds a block after the
 prompt, below a `---` line: "Context you might add:" and up to three short questions
 about details an assistant would need that you didn't give, such as the exact error or a
 version. Answer or delete them before sending.

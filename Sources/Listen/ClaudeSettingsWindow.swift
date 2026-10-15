@@ -2,8 +2,9 @@ import AppKit
 import ListenKit
 import SwiftUI
 
-/// The Claude window: the Anthropic API key (kept in the Keychain), the model, and whether
-/// to suggest missing context. Use Claude for Prompts itself is switched on in the menu.
+/// The Claude window, laid out as steps so it's obvious what to do: save an API key (kept
+/// in the Keychain), switch Claude on (it switches itself on when a saved key checks out),
+/// then optional extras. The same switch is in the menu as Use Claude for Prompts.
 @MainActor
 final class ClaudeSettingsWindow {
     private var window: NSWindow?
@@ -25,7 +26,7 @@ final class ClaudeSettingsWindow {
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
-        window.title = "Claude"
+        window.title = "Write Prompts with Claude"
         window.isReleasedWhenClosed = false
         return window
     }
@@ -43,52 +44,68 @@ private struct ClaudeSettingsView: View {
 
     private var typed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Use Claude for Prompts")
-                    .font(.headline)
-                Text("When it's on, the text of each Prompt-style dictation is sent to Anthropic's API and Claude writes the prompt. Audio and selected text never leave this Mac, and every other style stays on this Mac. Requests are billed to your API account.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    @State private var enabled = Settings.useClaude && Keychain.hasKey
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Anthropic API key")
-                    .font(.callout.weight(.medium))
-                SecureField(hasKey ? "Saved. Paste a new key to replace it." : "sk-ant-…", text: $draft)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Claude can turn what you say into clear prompts for AI apps. It needs an Anthropic API key.")
+                .fixedSize(horizontal: false, vertical: true)
+
+            step(1, "Your API key") {
+                SecureField(hasKey ? "Saved. Paste a new key to replace it." : "Paste your key here (it starts with sk-ant-)", text: $draft)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Anthropic API key")
                 HStack {
-                    Button("Save", action: save)
+                    Button("Save Key", action: save)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(typed.isEmpty)
-                    Button("Check Key", action: check)
-                        .disabled(checking || (typed.isEmpty && !hasKey))
-                    Button("Remove…", role: .destructive) { confirmRemove = true }
-                        .disabled(!hasKey)
+                        .disabled(typed.isEmpty || checking)
+                    if hasKey {
+                        Button("Check Key", action: check)
+                            .disabled(checking)
+                        Button("Remove…", role: .destructive) { confirmRemove = true }
+                    }
                     if checking { ProgressView().controlSize(.small) }
                 }
-                Text(status ?? (hasKey ? "A key is saved in your keychain." : "No key saved. Create one in your Anthropic Console account, then paste it here."))
+                Text(status ?? (hasKey ? "✓ Your key is saved." : "Get a key from your Anthropic Console account, copy it, and paste it above."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Picker("Model", selection: $model) {
-                ForEach(ClaudeModel.allCases, id: \.self) { model in
-                    Text(model.title + (model == .opus ? " (best)" : model == .haiku ? " (fastest)" : "")).tag(model)
+            step(2, "Turn it on") {
+                Toggle(isOn: Binding(get: { enabled }, set: setEnabled)) {
+                    Text("Use Claude to write prompts").font(.body.weight(.semibold))
                 }
-            }
-            .fixedSize()
-
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle("Suggest missing context", isOn: $suggest)
-                Text("Adds up to three questions below the prompt about details an assistant would need, such as the exact error or version. Answer or delete them before sending.")
+                .toggleStyle(.switch)
+                .disabled(!hasKey)
+                Text(enabled
+                     ? "On. When you talk to an AI app, Claude writes the prompt. Everything else stays on this Mac."
+                     : hasKey ? "Off. Prompts are written on this Mac." : "Save a key first.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            step(3, "Extras (optional)") {
+                Toggle("Add questions about details you left out", isOn: $suggest)
+                    .disabled(!enabled)
+                Text("Up to three questions appear under the prompt. Answer them or delete them before you send.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker("Claude model", selection: $model) {
+                    ForEach(ClaudeModel.allCases, id: \.self) { model in
+                        Text(model.title + (model == .opus ? " (best)" : model == .haiku ? " (fastest)" : "")).tag(model)
+                    }
+                }
+                .fixedSize()
+                .disabled(!enabled)
+            }
+
+            Text("Only the words of your prompt dictations go to Anthropic, never your voice. Your API account pays for them.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Spacer()
@@ -103,8 +120,25 @@ private struct ClaudeSettingsView: View {
         .confirmationDialog("Remove the API key from your keychain?", isPresented: $confirmRemove) {
             Button("Remove", role: .destructive, action: remove)
         } message: {
-            Text("Use Claude for Prompts will be turned off. Anthropic shows a key only once, so keep a copy if you'll want it again.")
+            Text("Claude will be turned off. Anthropic shows a key only once, so keep a copy if you'll want it again.")
         }
+    }
+
+    /// A numbered step with its title, so the order to do things in is plain.
+    private func step<Content: View>(_ number: Int, _ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: "\(number).circle.fill")
+                .font(.headline)
+            content()
+        }
+    }
+
+    /// The same switch as Use Claude for Prompts in the menu.
+    private func setEnabled(_ on: Bool) {
+        guard hasKey || !on else { return }
+        enabled = on
+        Settings.useClaude = on
+        if on { Keychain.cache.load() } else { Keychain.cache.clear() }
     }
 
     private func save() {
@@ -114,22 +148,44 @@ private struct ClaudeSettingsView: View {
             status = "Couldn't save the key: \(Keychain.message(for: result))"
             return
         }
-        // Dictations use the new key from now on, without reading it back.
-        if Settings.useClaude { Keychain.cache.use(typed) }
+        let key = typed
         draft = ""
         hasKey = true
-        status = Settings.useClaude
-            ? "Saved in your keychain."
-            : "Saved in your keychain. Turn on Use Claude for Prompts in the menu to use it."
+        // Check the new key straight away, and switch Claude on if it works, so saving a
+        // good key is all it takes.
+        checking = true
+        status = "Saved. Checking it…"
+        let model = self.model
+        Task {
+            let result = await ClaudeRewriter.checkKey(key, model: model)
+            checking = false
+            if case .works = result {
+                setEnabled(true)
+                Keychain.cache.use(key)
+                status = "✓ Your key works, and Claude is on."
+            } else {
+                if Settings.useClaude { Keychain.cache.use(key) }
+                status = "Saved, but the check didn't pass: " + describe(result)
+            }
+        }
+    }
+
+    private func describe(_ result: ClaudeRewriter.KeyCheck) -> String {
+        switch result {
+        case .works: "the key works."
+        case .rejected: "Anthropic rejected this key. Check that it was copied whole and hasn't been revoked."
+        case .modelUnavailable: "the key can't use \(model.title). Pick another model."
+        case .unavailable(let code): "Anthropic is busy (HTTP \(code)). Press Check Key again in a moment."
+        case .failed(let reason): reason
+        }
     }
 
     private func remove() {
         let result = Keychain.remove()
-        Settings.useClaude = false
-        Keychain.cache.clear()
+        setEnabled(false)
         hasKey = Keychain.hasKey
         status = result == errSecSuccess
-            ? "Key removed. Use Claude for Prompts is off."
+            ? "Key removed. Claude is off."
             : "Couldn't remove the key: \(Keychain.message(for: result))"
     }
 
