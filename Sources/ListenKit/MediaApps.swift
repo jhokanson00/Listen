@@ -9,6 +9,27 @@ public enum MediaApps {
         return prefixes.contains { id == $0 || id.hasPrefix($0 + ".") }
     }
 
+    /// The app a playing process belongs to: Chrome's audio comes from a helper process
+    /// ("com.google.Chrome.helper"), which belongs to "com.google.Chrome". nil when the
+    /// process can't be traced to one app (WebKit's shared audio process).
+    public static func appBundleID(forProcess id: String) -> String? {
+        guard isMedia(bundleID: id), !id.lowercased().hasPrefix("com.apple.webkit") else { return nil }
+        if let range = id.range(of: ".helper", options: .caseInsensitive) { return String(id[..<range.lowerBound]) }
+        return id
+    }
+
+    /// Browsers, whose players are web pages rather than menus.
+    public static func isBrowser(bundleID: String) -> Bool {
+        let id = bundleID.lowercased()
+        return browsers.contains { id == $0 || id.hasPrefix($0 + ".") }
+    }
+
+    static let browsers = [
+        "com.google.chrome", "com.apple.safari", "org.mozilla.firefox", "com.microsoft.edgemac",
+        "com.brave.browser", "company.thebrowser.browser", "com.operasoftware.opera",
+        "com.vivaldi.vivaldi", "app.zen-browser.zen",
+    ]
+
     static let prefixes = [
         // Browsers (web players such as Spotify, YouTube, SoundCloud, Netflix).
         "com.google.chrome", "com.apple.safari", "com.apple.webkit", "org.mozilla.firefox",

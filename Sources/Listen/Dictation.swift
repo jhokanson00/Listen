@@ -31,6 +31,10 @@ final class Dictation {
     private var front = FrontApp(app: nil, selection: nil)
     private var style = Style.clean
     private var startTask: Task<Void, Error>?
+    /// Counts dictations, so work left over from a cancelled one can't touch the next.
+    private var generation = 0
+    /// Stopping a cancelled dictation's microphone; the next one waits for it.
+    private var cleanup: Task<Void, Never>?
     private var screenHints: Task<[String], Never>?
     /// Where Listen last pasted, for spacing in fields that don't expose their text.
     private var lastPaste: (field: AXUIElement, text: String, date: Date)?
@@ -122,11 +126,16 @@ final class Dictation {
         let hints: Task<[String], Never>? = Settings.useScreen
             ? Task.detached(priority: .userInitiated) { ScreenReader.terms() } : nil
         screenHints = hints
+        generation += 1
+        let current = generation
+        let previous = cleanup
         startTask = Task {
+            await previous?.value
             do {
                 try await listener.start(vocabulary: vocabulary, hints: hints)
             } catch {
                 await listener.cancel()
+                guard generation == current else { throw error }
                 reset()
                 hud.notice(error.localizedDescription, for: .seconds(5))
                 throw error
@@ -216,11 +225,36 @@ final class Dictation {
         guard state == .recording else { return }
         let start = startTask
         reset()
-        Task {
+        cleanup = Task {
             _ = try? await start?.value
             await listener.cancel()
         }
         hud.hide()
+    }
+
+    /// Call when Listen quits, so music isn't left paused or the Mac muted.
+    func shutdown() {
+        media.releaseNow()
+    }
+
+    /// Tries each way of silencing the output for 3 seconds, so you can say which works on
+    /// this Mac. Play some music first.
+    func testMuteMethods() {
+        Task {
+            for method in Silencer.Method.allCases {
+                let silencer = await Silencer.start(method)
+                if let silencer, silencer.failure == nil {
+                    hud.notice("Mute test \(method.title): is the music silent now?", for: .seconds(3))
+                    try? await Task.sleep(for: .seconds(3))
+                } else {
+                    hud.notice("Mute test \(method.title) couldn't start: \(silencer?.failure ?? "timed out")", for: .seconds(3))
+                    try? await Task.sleep(for: .seconds(3))
+                }
+                silencer?.stop()
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+            hud.notice("Mute test done. Which of A, B and C went silent?", for: .seconds(8))
+        }
     }
 
     private func reset() {

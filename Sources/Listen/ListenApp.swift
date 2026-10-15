@@ -67,6 +67,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(media)
         menu.addItem(historyMenu())
         menu.addItem(testLogMenu())
+        // Hold Option while opening the menu for the mute tests.
+        if NSEvent.modifierFlags.contains(.option) {
+            menu.addItem(item("Test Mute Methods…", #selector(testMuteMethods)))
+            let methods = NSMenuItem(title: "Mute Method", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for method in Silencer.Method.allCases {
+                let entry = item(method.title, #selector(chooseMuteMethod(_:)))
+                entry.representedObject = method.rawValue
+                entry.state = Settings.muteMethod == method ? .on : .off
+                submenu.addItem(entry)
+            }
+            methods.submenu = submenu
+            menu.addItem(methods)
+        }
 
         menu.addItem(.separator())
         let login = item("Open at Login", #selector(toggleLaunchAtLogin))
@@ -179,6 +193,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openAccessibilitySettings() { Paster.openSettings() }
 
     @objc private func toggleUseScreen() { Settings.useScreen.toggle() }
+
+    @objc private func testMuteMethods() { dictation.testMuteMethods() }
+
+    @objc private func chooseMuteMethod(_ sender: NSMenuItem) {
+        if let method = (sender.representedObject as? String).flatMap(Silencer.Method.init(rawValue:)) {
+            Settings.muteMethod = method
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        dictation.shutdown()
+    }
 
     @objc private func togglePauseMedia() { Settings.pauseMedia.toggle() }
 

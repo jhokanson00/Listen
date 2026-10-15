@@ -5,114 +5,127 @@ import ListenKit
 /// Pauses whatever is playing (Spotify in a browser, Music, a YouTube tab…) while you
 /// dictate and resumes it afterwards.
 ///
-/// It presses the keyboard's Play/Pause key, which macOS delivers to whichever app it
-/// considers "Now Playing", and that isn't always the one you hear (an Electron app can
-/// claim it). The key also toggles. So Listen only presses it when a media app (MediaApps)
-/// is audible (ProcessTap), then listens again: if the sound stopped, it paused, and
-/// Listen presses Play when you finish. If it's still playing, the key went elsewhere:
-/// Listen presses it again to undo that and mutes the Mac's sound output until you finish.
-/// Needs Accessibility for the key and System Audio Recording for the tap.
+/// Only acts when a media app (MediaApps) is audibly playing (ProcessTap), and checks
+/// every step by listening again:
+/// 1. Press that app's own Pause control (PlayerControls): it can't reach the wrong app.
+/// 2. Otherwise press the Play/Pause key. macOS sends it to its "Now Playing" app, which
+///    another app can claim, so if the music keeps playing Listen presses it again to undo.
+/// 3. Otherwise silence the output with a muted tap (Silencer) until you finish.
+/// Needs Accessibility (controls and key) and System Audio Recording (measuring, muting).
 @MainActor
 final class MediaPauser {
-    private var paused = false
-    private var muter: OutputMute?
+    private enum Paused {
+        case control(PlayerControls.Control)
+        case key(objects: [AudioObjectID])
+    }
+
+    private var paused: Paused?
+    private var silencer: Silencer?
     private var work: Task<Void, Never>?
     /// What the last pause attempt saw and did, for the test log. No audio or text.
     private(set) var lastDecision = "not run"
 
     /// Call when recording starts.
     func pause() {
-        guard Settings.pauseMedia, work == nil, !paused, muter == nil, Paster.allowed else {
-            lastDecision = "skipped: setting \(Settings.pauseMedia), busy \(work != nil), accessibility \(Paster.allowed)"
+        guard Settings.pauseMedia, work == nil, paused == nil, silencer == nil, Paster.allowed else {
+            lastDecision = "skipped: setting \(Settings.pauseMedia), busy \(work != nil || paused != nil || silencer != nil), accessibility \(Paster.allowed)"
             return
         }
-        let playing = Array(Self.mediaPlaying().values)
+        let playing = AudioProcesses.playing().filter { MediaApps.isMedia(bundleID: $0.bundleID) }
         lastDecision = "media apps making sound: \(playing.count)"
         guard !playing.isEmpty else { return }
+        let objects = playing.map(\.object)
+        let bundleIDs = playing.compactMap(\.bundleID)
+
         work = Task {
-            let before = await ProcessTap.measure(playing)
+            let before = await ProcessTap.measure(objects)
             note(String(format: ", peak %.3f", before.peak) + (before.failure.map { " (\($0))" } ?? ""))
             guard before.peak > ProcessTap.threshold, !Task.isCancelled else { return }
+            // Paused means much quieter than before, not silent: another app may still play.
+            let quiet = max(ProcessTap.threshold, before.peak * 0.25)
 
-            Self.pressPlayPause()
-            paused = true
-            // Players fade out or take a moment to stop.
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            let after = await ProcessTap.measure(playing)
-            note(String(format: ", pressed Play/Pause, then peak %.3f", after.peak))
-            guard after.peak > ProcessTap.threshold, !Task.isCancelled else { return }
-
-            // Still playing: the key reached some other app. Undo that, and mute instead.
-            Self.pressPlayPause()
-            paused = false
-            let mute = OutputMute()
-            if let mute, mute.mute() {
-                muter = mute
-                note(", key went elsewhere: pressed again and muted the Mac's output")
+            // 1. The playing app's own Pause control.
+            let control = await Task.detached(priority: .userInitiated) { PlayerControls.pauseControl(for: bundleIDs) }.value
+            if let control, !Task.isCancelled {
+                control.press()
+                paused = .control(control)
+                if await listensQuiet(objects, below: quiet, after: "pressed \(control.app)'s Pause") { return }
+                guard !Task.isCancelled else { return }
+                // Something else is still playing. Leave this one paused and silence the rest.
             } else {
-                note(", key went elsewhere: pressed again; output can't be muted")
+                // 2. The Play/Pause key.
+                guard !Task.isCancelled else { return }
+                Self.pressPlayPause()
+                paused = .key(objects: objects)
+                if await listensQuiet(objects, below: quiet, after: "pressed Play/Pause") { return }
+                guard !Task.isCancelled else { return }
+                Self.pressPlayPause()  // It reached some other app: undo that.
+                paused = nil
+                note(", key went elsewhere: pressed again")
             }
+
+            // 3. Silence the output until the dictation ends.
+            let method = Settings.muteMethod
+            let started = await Silencer.start(method)
+            guard let started else { note(", mute \(method.rawValue) timed out"); return }
+            if Task.isCancelled { started.stop(); return }
+            if let failure = started.failure {
+                started.stop()
+                note(", mute \(method.rawValue) failed: \(failure)")
+                return
+            }
+            silencer = started
+            note(", muted (method \(method.rawValue))")
         }
+    }
+
+    /// Waits for the player to react, then measures again. True if it went quiet.
+    private func listensQuiet(_ objects: [AudioObjectID], below quiet: Float, after action: String) async -> Bool {
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled else { return false }
+        let after = await ProcessTap.measure(objects)
+        note(String(format: ", %@, then peak %.3f", action, after.peak))
+        return after.peak <= quiet
     }
 
     /// Call when the dictation is pasted or cancelled.
     func resume() {
         work?.cancel()
         work = nil
-        muter?.unmute()
-        muter = nil
-        guard paused else { return }
-        paused = false
-        Self.pressPlayPause()
-    }
-
-    private func note(_ text: String) { lastDecision += text }
-
-    // MARK: macOS
-
-    /// Media apps sending sound to an output right now, as process ID → Core Audio
-    /// process object. Uses Core Audio's per-process list (macOS 14.2+), which says whether
-    /// each process is playing but carries none of the audio.
-    nonisolated static func mediaPlaying() -> [pid_t: AudioObjectID] {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr,
-              size > 0 else { return [:] }
-        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects) == noErr
-        else { return [:] }
-
-        var playing: [pid_t: AudioObjectID] = [:]
-        for object in objects {
-            var running: UInt32 = 0
-            var pid: pid_t = 0
-            guard read(object, kAudioProcessPropertyIsRunningOutput, &running), running != 0,
-                  MediaApps.isMedia(bundleID: bundleID(of: object)),
-                  read(object, kAudioProcessPropertyPID, &pid) else { continue }
-            playing[pid] = object
+        silencer?.stop()
+        silencer = nil
+        guard let paused else { return }
+        self.paused = nil
+        switch paused {
+        case .control(let control):
+            // The control now reads "Play" unless you started the music again yourself.
+            if !control.label.hasPrefix("pause") { control.press() }
+        case .key(let objects):
+            // The key toggles, so press it only if the music is still paused.
+            Task {
+                let now = await ProcessTap.measure(objects)
+                if now.peak <= ProcessTap.threshold { Self.pressPlayPause() }
+            }
         }
-        return playing
     }
 
-    nonisolated private static func read<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
-                                                             _ value: inout T) -> Bool {
-        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var size = UInt32(MemoryLayout<T>.size)
-        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
+    /// Call when Listen quits: unmute and restart the music without waiting.
+    func releaseNow() {
+        work?.cancel()
+        work = nil
+        silencer?.stop()
+        silencer = nil
+        switch paused {
+        case .control(let control): if !control.label.hasPrefix("pause") { control.press() }
+        case .key: Self.pressPlayPause()
+        case nil: break
+        }
+        paused = nil
     }
 
-    nonisolated private static func bundleID(of object: AudioObjectID) -> String? {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        var value: Unmanaged<CFString>?
-        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr, let value else { return nil }
-        return value.takeRetainedValue() as String
+    private func note(_ text: String) {
+        guard !Task.isCancelled else { return }
+        lastDecision += text
     }
 
     /// The Play/Pause media key, exactly as the keyboard sends it.

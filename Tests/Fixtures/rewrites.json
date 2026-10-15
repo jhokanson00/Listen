@@ -772,5 +772,49 @@
       "hi "
     ],
     "notes": "From real use: Email style added 'Hi Tom,' copied from its own example."
+  },
+  {
+    "id": "live-restart-not-just",
+    "style": "prompt",
+    "said": "When I choose a client to enrol, uh, it shows all the clients, not the, just the, the mo, like not the active ones.",
+    "mustContain": [
+      "all the clients",
+      "active"
+    ],
+    "mustNotContain": [
+      "the mo,"
+    ],
+    "notes": "From real use: a garbled restart ('not the, just the, the mo, like') should collapse to 'not just the active ones'."
+  },
+  {
+    "id": "live-reasoning-order",
+    "style": "prompt",
+    "said": "So, in the invoices section of, um, of the settings, uh, general, uh, screenshot attached. I put this in as a as kind of a default thing because it's what worked for me. But like, I might invoice hourly and some other coach might default to only invoicing by package. So we need to rethink this particular card.",
+    "mustContain": [
+      "general",
+      "invoic",
+      "hourly",
+      "package",
+      "rethink"
+    ],
+    "notes": "From real use: 'general' (the Settings section) was dropped and the reasoning was moved into reversed bullets after the conclusion."
+  },
+  {
+    "id": "live-numbered-answers",
+    "style": "prompt",
+    "said": "To answer your question, number one, should the how do you usually charge choice also change what happens automatically? Um, yes, to that for number two. No, I don't think we need flat price per session. I mean, hour is enough for now, and for number three. Yeah, let's let's do. Let's do one count for the whole practice. Um, but I'm not sure that the given example is exactly what we want to use. Can you give some other suggestions?",
+    "mustContain": [
+      "1. ",
+      "2. ",
+      "3. ",
+      "yes",
+      "one count",
+      "suggestions"
+    ],
+    "mustNotContain": [
+      "4. ",
+      "- "
+    ],
+    "notes": "From real use: spoken 'number one/two/three' answers became four dashes and lost the 'yes'."
   }
 ]

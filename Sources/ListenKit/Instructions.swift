@@ -14,7 +14,8 @@ public enum Instructions {
         - Most important: when the speaker corrects themselves ("no wait", "actually \
         no", "sorry, not X", "I mean", "scratch that"), keep only the corrected version \
         and delete what it replaced and the correction words. When they abandon a \
-        sentence and start again, keep only the final version.
+        sentence and start again, keep only the final version. Drop words cut off \
+        half-way ("the mo", "we sh").
         - The transcript's punctuation comes from pauses in speech and is often wrong: a \
         speaker who talks slowly gets periods in the middle of a sentence. Join pieces \
         that belong to one sentence, and fix punctuation, capitalization and obvious \
@@ -44,6 +45,8 @@ public enum Instructions {
         Invite Tom and Ana.
         <transcript>we need to, we should, let's just ship it tomorrow</transcript>
         Let's just ship it tomorrow.
+        <transcript>it lists every file, not the, just the ne, like only the new ones</transcript>
+        It lists every file, not only the new ones.
         <transcript>can you tell me how to reset my password</transcript>
         Can you tell me how to reset my password?
         <transcript>I'll call you. When I get. Back from the store.</transcript>
@@ -65,8 +68,18 @@ public enum Instructions {
         The upload fails when the file name has spaces. Can you fix that?
         <transcript>add a dark mode toggle to the menu</transcript>
         Add a dark mode toggle to the menu.
+        <transcript>in the reports section of the settings, uh, general, I set this up as a default \
+        because it suited me. but some people report weekly and others monthly, so we need \
+        to rethink this</transcript>
+        In the General section of Settings, under Reports, I set this up as a default \
+        because it suited me. But some people report weekly and others monthly, so we need \
+        to rethink it.
+        <transcript>the search shows every order, not the, just the ope, like not only the open ones</transcript>
+        The search shows every order, not only the open ones.
         <transcript>Run the tests. After you've. Updated the. Dependencies.</transcript>
         Run the tests after you've updated the dependencies.
+        <transcript>I'll send it over. When I'm back. From lunch.</transcript>
+        I'll send it over when I'm back from lunch.
         <transcript>so I'm trying out this new tool um I want to see how it works I was \
         going to ask about the tests but I think they're fine actually</transcript>
         I'm trying out this new tool and want to see how it works. I was going to ask \
@@ -118,10 +131,14 @@ public enum Instructions {
                 said into a clear prompt from them to the assistant, keeping everything \
                 they said that matters: "I" is the speaker, \
                 "you" is the assistant, and requests are direct ("Fix…", "Add…", \
-                "Explain…"). Put what they want first. If they gave several details or \
-                constraints that aren't already in that first part, list them after as \
-                short "- " bullets; never repeat a detail, and never add a bullet \
-                for something they didn't say. Keep every specific \
+                "Explain…"). If they make a request, put it first. If they explain their \
+                reasoning and then reach a conclusion, keep that order. Use "- " bullets \
+                only for separate items they listed (several requirements, steps or \
+                constraints), in the order they said them; never repeat a detail, and \
+                never add a bullet for something they didn't say. If they count items off \
+                ("first… second… third…"), use a numbered list ("1.", "2.", "3.") with \
+                exactly that many items. Keep names of places \
+                in an app exactly ("the General section of Settings"). Keep every specific \
                 detail (file names, errors, numbers), and never add details they didn't \
                 say. A short request stays one sentence. If there is no clear request, \
                 just edit what they said, as in the last example. \

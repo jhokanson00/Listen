@@ -86,8 +86,10 @@ final class ProcessTap: @unchecked Sendable {
 
     private func add(_ buffers: UnsafeMutableAudioBufferListPointer) {
         var level: Float = 0
-        for buffer in buffers {
-            guard let data = buffer.mData else { continue }
+        // The tap's stream comes after the output device's own input streams (a Scarlett's
+        // or a headset's microphone), which mustn't count as music.
+        if let buffer = buffers.last {
+            guard let data = buffer.mData else { return }
             let samples = data.assumingMemoryBound(to: Float.self)
             for i in 0..<Int(buffer.mDataByteSize) / MemoryLayout<Float>.size {
                 level = max(level, abs(samples[i]))

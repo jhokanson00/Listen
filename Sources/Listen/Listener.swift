@@ -145,6 +145,8 @@ final class Listener: @unchecked Sendable {
             throw ListenerError.noAudioFormat
         }
         let level = onLevel
+        // A tap left behind by a failed start would make installTap raise an exception.
+        node.removeTap(onBus: 0)
         node.installTap(onBus: 0, bufferSize: 2048, format: natural) { buffer, _ in
             if let level {
                 let value = Self.level(of: buffer)
@@ -158,8 +160,7 @@ final class Listener: @unchecked Sendable {
     }
 
     private func stopMicrophone() {
-        guard engine.isRunning else { return }
-        engine.stop()
+        if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
     }
 

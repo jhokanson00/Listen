@@ -41,8 +41,16 @@ public enum Rewriter {
     /// The text to paste. A styled rewrite that changes what you meant is retried as
     /// Clean, and if that fails too the transcript is used: you never lose what you said.
     public static func rewrite(_ heard: String, style: Style, vocabulary: [String]) async -> Rewrite {
-        var transcript = style == .raw ? heard : Output.spokenPunctuation(heard)
-        if style == .prompt { transcript = Output.spokenCode(transcript) }
+        var transcript = heard
+        if style != .raw {
+            // Mechanical clean-up first (um/uh, "the, the" stutters, spoken quotes), so the
+            // model starts from tidier text and the checks compare against it.
+            transcript = Output.basic(Output.spokenPunctuation(transcript))
+            if style == .prompt { transcript = Output.spokenCode(transcript) }
+        }
+        if style != .raw, unavailableReason == nil, let numbered = Output.numberedItems(transcript) {
+            return await rewriteNumbered(numbered, style: style, vocabulary: vocabulary)
+        }
         var text = Output.basic(transcript, keepFillers: style == .raw)
         var attempts: [Attempt] = []
         var skipped: String?
@@ -63,6 +71,25 @@ public enum Rewriter {
             }
         }
         return Rewrite(text: Output.applyVocabulary(vocabulary, to: text), attempts: attempts, skipped: skipped)
+    }
+
+    /// Spoken numbered answers: each part is rewritten on its own (as Clean, so nothing is
+    /// restructured) and numbered exactly as said, so answers stay with their numbers and
+    /// no item is split, merged or invented.
+    private static func rewriteNumbered(_ numbered: Output.NumberedItems, style: Style,
+                                        vocabulary: [String]) async -> Rewrite {
+        var attempts: [Attempt] = []
+        func part(_ text: String) async -> String {
+            guard text.split(separator: " ").count > 1 else { return Output.sentenceCase(Output.basic(text)) }
+            let attempt = await attemptRewrite(text, style: .clean)
+            attempts.append(attempt.record)
+            return Output.sentenceCase(attempt.text ?? Output.basic(text))
+        }
+        let intro = numbered.intro.isEmpty ? "" : await part(numbered.intro)
+        var items: [String] = []
+        for item in numbered.items { items.append(await part(item)) }
+        let text = Output.numberedList(intro: intro, items: items)
+        return Rewrite(text: Output.applyVocabulary(vocabulary, to: text), attempts: attempts, skipped: nil)
     }
 
     private static func attemptRewrite(_ transcript: String, style: Style) async -> (text: String?, record: Attempt) {

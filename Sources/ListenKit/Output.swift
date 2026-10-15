@@ -55,7 +55,11 @@ public enum Output {
         if spoken >= 12, Double(written) < Double(spoken) * 0.4 { return nil }
         // A changed number of negatives flips the meaning ("don't not include" → "don't
         // include", "I said probably" → "I said no").
-        if !corrected, negations(text) != negations(transcript) { return nil }
+        // A negative in an abandoned fragment ("not the, just the, like not the active
+        // ones") may go; one that was never said may not appear.
+        // Negatives that are part of a correction phrase ("no wait", "sorry, not") go with it.
+        let lostNegations = negations(withoutCorrectionPhrases(transcript)) - negations(text)
+        if lostNegations < 0 || lostNegations > abandonedNegations(transcript) { return nil }
         // Most of what was said must still be there, and most of what's written must have
         // been said: catches dropped asides and sentences, softened swearing, and replies in
         // another language or answers instead of rewrites.
@@ -148,6 +152,38 @@ public enum Output {
         return tokens.filter { ["not", "no", "never", "nothing", "nobody", "nowhere", "neither", "nor", "cannot"].contains($0) || $0.hasSuffix("n't") }.count
     }
 
+    /// The text without correction phrases that contain a negative, whose negative is
+    /// expected to disappear along with what it corrected.
+    static func withoutCorrectionPhrases(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?i)\b(?:no,? wait|actually,? no|sorry,? not|scratch that|not that)\b"#,
+                                  with: " ", options: .regularExpression)
+    }
+
+    /// Capitalizes the first letter of each sentence ("…automatically? yes" → "Yes").
+    public static func sentenceCase(_ text: String) -> String {
+        var result = ""
+        var capitalizeNext = true
+        for character in text {
+            if capitalizeNext, character.isLetter {
+                result += character.uppercased()
+                capitalizeNext = false
+                continue
+            }
+            result.append(character)
+            if ".?!".contains(character) { capitalizeNext = true }
+            else if !character.isWhitespace && !character.isLetter { capitalizeNext = capitalizeNext && "\"“(".contains(character) }
+            else if character.isLetter { capitalizeNext = false }
+        }
+        return result
+    }
+
+    /// Negatives that start a fragment the speaker abandoned: a negative followed by at
+    /// most two words and a comma ("not the, just the…").
+    static func abandonedNegations(_ text: String) -> Int {
+        let pattern = try! NSRegularExpression(pattern: "(?i)\\b(?:not|no|never|\\w+n't)\\b(?:\\s+\\w+){1,2},")
+        return pattern.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+    }
+
     /// Numbers written as digits, compared by their digits alone so formatting the model
     /// adds doesn't count as a change ("330" and "3:30", "1200000" and "1,200,000").
     public static func numbers(_ text: String) -> [String] {
@@ -200,6 +236,51 @@ public enum Output {
                 withTemplate: NSRegularExpression.escapedTemplate(for: term))
         }
         return text
+    }
+
+    /// A dictation split at spoken item numbers ("number one, … for number two, …"), so each
+    /// answer can be rewritten on its own and numbered exactly as said. nil unless at least
+    /// two numbers were said, starting at one and counting up by one.
+    public struct NumberedItems: Equatable, Sendable {
+        public let intro: String
+        public let items: [String]
+    }
+
+    public static func numberedItems(_ text: String) -> NumberedItems? {
+        let words = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                     "nine": 9, "ten": 10]
+        let pattern = try! NSRegularExpression(
+            pattern: #"(?i)(?:\band\s+)?(?:\bfor\s+)?(?:\bnumber\s+|#\s?)(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\b[,:.]?\s*"#)
+        let matches = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        var numbers: [Int] = []
+        for match in matches {
+            guard let range = Range(match.range(at: 1), in: text) else { return nil }
+            let token = text[range].lowercased()
+            guard let n = words[token] ?? Int(token) else { return nil }
+            numbers.append(n)
+        }
+        guard numbers.count >= 2, numbers == Array(1...numbers.count) else { return nil }
+
+        func trimmed(_ part: Substring) -> String {
+            part.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;")))
+        }
+        var items: [String] = []
+        for (index, match) in matches.enumerated() {
+            let start = Range(match.range, in: text)!.upperBound
+            let end = index + 1 < matches.count ? Range(matches[index + 1].range, in: text)!.lowerBound : text.endIndex
+            items.append(trimmed(text[start..<end]))
+        }
+        guard items.allSatisfy({ !$0.isEmpty }) else { return nil }
+        let intro = trimmed(text[..<Range(matches[0].range, in: text)!.lowerBound])
+        return NumberedItems(intro: intro, items: items)
+    }
+
+    /// Joins rewritten parts back into a numbered list under an optional lead line.
+    public static func numberedList(intro: String, items: [String]) -> String {
+        var lead = intro.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = lead.last, ",;.".contains(last) { lead.removeLast() }
+        let list = items.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        return lead.isEmpty ? list : "\(lead):\n\(list)"
     }
 
     /// Turns spoken punctuation into the real thing: "quote … end quote" becomes quotation

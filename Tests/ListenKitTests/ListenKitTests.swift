@@ -28,6 +28,15 @@ import Testing
         #expect(!MediaApps.isMedia(bundleID: "com.apple.musicrecognition"))
         #expect(!MediaApps.isMedia(bundleID: nil))
     }
+
+    @Test func tracesProcessesToTheirApp() {
+        #expect(MediaApps.appBundleID(forProcess: "com.google.Chrome.helper") == "com.google.Chrome")
+        #expect(MediaApps.appBundleID(forProcess: "com.spotify.client") == "com.spotify.client")
+        #expect(MediaApps.appBundleID(forProcess: "com.apple.WebKit.GPU") == nil)
+        #expect(MediaApps.appBundleID(forProcess: "com.shure.motivmix") == nil)
+        #expect(MediaApps.isBrowser(bundleID: "com.google.Chrome"))
+        #expect(!MediaApps.isBrowser(bundleID: "com.spotify.client"))
+    }
 }
 
 @Suite struct ScreenTermsTests {
@@ -120,6 +129,25 @@ import Testing
         #expect(Output.tidy(email + "\n- Include the migration details.", transcript: email) == email)
     }
 
+    @Test func negativesInCorrectionPhrasesGoWithThem() {
+        #expect(Output.tidy("The deadline is Friday.", transcript: "The deadline is Thursday, sorry, not Thursday, Friday.") != nil)
+        #expect(Output.tidy("Let's meet on Friday at 2.", transcript: "Let's meet on Thursday. Uh, no, wait, Friday at 2.") != nil)
+        #expect(Output.tidy("I don't think we need a flat price. Hourly is enough for now.",
+                            transcript: "No, I don't think we need a flat price. I mean, hourly is enough for now.") == nil)
+        #expect(Output.sentenceCase("Should it change? yes, to that. e") == "Should it change? Yes, to that. E")
+    }
+
+    @Test func splitsSpokenNumbers() {
+        let said = "To answer your question, number one, should it change? Yes, to that for number two. No, hourly is enough, and for number three, let's do one count."
+        let numbered = Output.numberedItems(said)
+        #expect(numbered?.intro == "To answer your question")
+        #expect(numbered?.items == ["should it change? Yes, to that", "No, hourly is enough", "let's do one count."])
+        #expect(Output.numberedItems("I have number one fan mail and number three seats") == nil)
+        #expect(Output.numberedItems("Number one, fix it.") == nil)
+        #expect(Output.numberedList(intro: "To answer your question,", items: ["Yes.", "No."])
+            == "To answer your question:\n1. Yes.\n2. No.")
+    }
+
     @Test func spacesAfterPreviousText() {
         #expect(Output.spaced("Next one.", after: ".") == " Next one.")
         #expect(Output.spaced("Next one.", after: "d") == " Next one.")
@@ -134,6 +162,13 @@ import Testing
         let said = "I'm wondering, have we set things in place to make page loads as fast as they can be?"
         #expect(Output.tidy("I'm wondering if we have set things in place to make page loads as fast as they can be.", transcript: said) != nil)
         #expect(Output.tidy("The capital of France is Paris.", transcript: "What is the capital of France?") == nil)
+    }
+
+    @Test func negativesInAbandonedFragmentsMayGo() {
+        let said = "It shows all the clients, not the, just the mo, like not the active ones."
+        #expect(Output.tidy("It shows all the clients, not only the active ones.", transcript: said) != nil)
+        #expect(Output.tidy("Don't include the appendix.", transcript: "Don't not include the appendix.") == nil)
+        #expect(Output.tidy("I said no.", transcript: "I said probably.") == nil)
     }
 
     @Test func rejectsInventedNames() {
