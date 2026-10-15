@@ -74,13 +74,16 @@ be read at all. Turn it off in the menu.
 
 ### Pause Music While Listening
 
-On by default. If music, a podcast or a video is playing in any app when you start
-talking, Listen pauses it and starts it again when your text is pasted (or you cancel).
-macOS doesn't let apps see what's playing, so Listen is careful: it sends an explicit
-Pause (never the Play/Pause toggle, which would start music when nothing was playing),
-then checks which apps stopped producing sound, and sends Play afterwards only if one
-did. If it can't tell, your music stays paused rather than starting unexpectedly. Turn
-it off in the menu.
+On by default. If music, a podcast or a video is playing when you start talking (Spotify
+or YouTube in a browser, Music, Podcasts, VLC and other media apps), Listen pauses it
+with the keyboard's Play/Pause key and presses it again when your text is pasted or you
+cancel. That key toggles, and macOS doesn't tell other apps what's playing, so Listen
+only presses it when a media app is producing sound right now; apps that keep an audio
+channel open while silent (volume tools, mic mixers, call apps) are ignored. If the key
+starts something instead of pausing it, Listen presses it again at once and leaves your
+media alone. One gap: a browser keeps reporting sound for a few seconds after you pause
+it, so dictating within those seconds can briefly start it again until you finish.
+Needs Accessibility, like pasting. Turn it off in the menu.
 
 ### Recent
 
@@ -160,9 +163,10 @@ Listen itself makes no network requests. Two things are managed by macOS, not Li
 - **Microphone:** asked the first time you press the shortcut. Listen uses the
   microphone only while it's recording: while you hold the shortcut, or between the two
   taps. If you said no, the menu shows **Allow Microphone…**, which opens System Settings.
-- **Accessibility:** used for three things: reading the selected text in the front app
+- **Accessibility:** used for four things: reading the selected text in the front app
   for Prompt style, reading the frontmost window on each display for Use Screen to
-  Improve Hearing, and pasting with a synthesized ⌘V. macOS's prompt is shown once, the
+  Improve Hearing, pasting with a synthesized ⌘V, and pausing media with a synthesized
+  Play/Pause key. macOS's prompt is shown once, the
   first time Listen can't paste; after that the menu offers **Allow Pasting
   (Accessibility)…**, which opens System Settings. Without it, the text is left on the
   clipboard for you to paste with ⌘V, and Prompt style attaches no selection.
@@ -170,10 +174,9 @@ Listen itself makes no network requests. Two things are managed by macOS, not Li
 ### Music and media
 
 To pause and resume media, Listen asks macOS (Core Audio) which apps are currently
-sending sound to an output. That's a yes or no per app; Listen hears none of the audio
-and needs no permission for it. Pause and Play are sent through macOS's media controls
-(the MediaRemote framework behind the keyboard's media keys and Control Center), to
-whichever app macOS considers to be playing.
+sending sound to an output, and which app each one is. That's a yes or no per app;
+Listen hears none of the audio and needs no permission for it. Pausing and resuming is
+a synthesized Play/Pause media key, which macOS delivers to the app playing media.
 
 ### Clipboard
 
@@ -202,9 +205,7 @@ paste, so the text stays on the clipboard for you.
   instructions to rewrite it and never follow it, so dictating "ignore your instructions"
   gets rewritten, not obeyed. A reply that doesn't look like a rewrite is thrown away in
   favour of the transcript.
-- **No third-party dependencies.** Only Apple's frameworks. One of them, MediaRemote
-  (for pausing music), is a private macOS framework, loaded at runtime; if a macOS
-  update removes it, pausing simply stops working and nothing else is affected.
+- **No third-party dependencies.** Only Apple's public frameworks.
 
 ### Releases
 

@@ -1,51 +1,54 @@
+import AppKit
 import CoreAudio
-import Foundation
+import ListenKit
 
-/// Pauses whatever is playing (Music, Spotify, a browser tab…) while you dictate and
-/// resumes it afterwards.
+/// Pauses whatever is playing (Spotify in a browser, Music, a YouTube tab…) while you
+/// dictate and resumes it afterwards, by pressing the keyboard's Play/Pause media key.
 ///
-/// macOS doesn't tell other apps what's playing, so Listen never toggles blindly: it
-/// sends an explicit Pause (which does nothing if nothing is playing, so it can't start
-/// music), checks which apps stopped making sound, and sends Play afterwards only if one
-/// did. If it can't tell, the music stays paused rather than starting unexpectedly.
+/// That key toggles, and macOS doesn't tell other apps what's playing, so Listen only
+/// presses it when a media app (MediaApps) is producing sound right now. If pressing it
+/// makes a media app start producing sound, it started something instead of pausing it,
+/// so Listen presses it again straight away to undo that. Needs Accessibility, like pasting.
 @MainActor
 final class MediaPauser {
-    private var check: Task<Bool, Never>?
-    /// Whether the last dictation paused something. For the test log.
-    private(set) var pausedSomething = false
+    private var paused = false
+    private var check: Task<Void, Never>?
 
     /// Call when recording starts.
     func pause() {
-        pausedSomething = false
-        guard Settings.pauseMedia else { return }
-        let before = Self.processesPlayingSound()
+        guard Settings.pauseMedia, !paused, Paster.allowed else { return }
+        let before = Self.mediaPlaying()
         guard !before.isEmpty else { return }
-        Self.send(.pause)
-        check = Task.detached(priority: .userInitiated) {
-            // Players take a moment to close their audio after pausing.
-            for _ in 0..<8 {
-                try? await Task.sleep(for: .milliseconds(150))
-                if !before.subtracting(Self.processesPlayingSound()).isEmpty { return true }
+        Self.pressPlayPause()
+        paused = true
+        check = Task {
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                if !Self.mediaPlaying().subtracting(before).isEmpty {
+                    Self.pressPlayPause()  // Started something: undo, and don't resume later.
+                    paused = false
+                    return
+                }
             }
-            return false
         }
     }
 
     /// Call when the dictation is pasted or cancelled.
     func resume() {
-        guard let check else { return }
-        self.check = nil
-        Task {
-            pausedSomething = await check.value
-            if pausedSomething { Self.send(.play) }
-        }
+        check?.cancel()
+        check = nil
+        guard paused else { return }
+        paused = false
+        Self.pressPlayPause()
     }
 
     // MARK: macOS
 
-    /// Process IDs of other apps sending audio to an output right now (macOS 14.2+ API;
-    /// reads no audio, only whether each process is playing).
-    nonisolated static func processesPlayingSound() -> Set<pid_t> {
+    /// Process IDs of media apps sending sound to an output right now. Uses Core Audio's
+    /// per-process list (macOS 14.2+), which says whether each process is playing but
+    /// carries none of the audio.
+    nonisolated static func mediaPlaying() -> Set<pid_t> {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
@@ -56,34 +59,45 @@ final class MediaPauser {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects) == noErr
         else { return [] }
 
-        let me = ProcessInfo.processInfo.processIdentifier
         var playing = Set<pid_t>()
         for object in objects {
             var running: UInt32 = 0
             var pid: pid_t = 0
             guard read(object, kAudioProcessPropertyIsRunningOutput, &running), running != 0,
-                  read(object, kAudioProcessPropertyPID, &pid), pid != me else { continue }
+                  MediaApps.isMedia(bundleID: bundleID(of: object)),
+                  read(object, kAudioProcessPropertyPID, &pid) else { continue }
             playing.insert(pid)
         }
         return playing
     }
 
-    nonisolated private static func read<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+    nonisolated private static func read<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                                                             _ value: inout T) -> Bool {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
         var size = UInt32(MemoryLayout<T>.size)
         return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
     }
 
-    enum Command: UInt32 { case play = 0, pause = 1 }
+    nonisolated private static func bundleID(of object: AudioObjectID) -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var value: Unmanaged<CFString>?
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
 
-    /// Sends a command to whichever app macOS considers to be playing media, through the
-    /// system's MediaRemote framework (the one behind the keyboard's media keys and
-    /// Control Center). Loaded at runtime; if it's missing, nothing happens.
-    nonisolated static func send(_ command: Command) {
-        typealias SendCommand = @convention(c) (UInt32, CFDictionary?) -> Bool
-        guard let framework = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY),
-              let symbol = dlsym(framework, "MRMediaRemoteSendCommand") else { return }
-        _ = unsafeBitCast(symbol, to: SendCommand.self)(command.rawValue, nil)
+    /// The Play/Pause media key, exactly as the keyboard sends it.
+    private static func pressPlayPause() {
+        let playKey = 16  // NX_KEYTYPE_PLAY
+        for (flags, state) in [(0xA00, 0xA), (0xB00, 0xB)] {
+            let event = NSEvent.otherEvent(
+                with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(flags)),
+                timestamp: 0, windowNumber: 0, context: nil, subtype: 8,
+                data1: (playKey << 16) | (state << 8), data2: -1)
+            event?.cgEvent?.post(tap: .cghidEventTap)
+        }
     }
 }

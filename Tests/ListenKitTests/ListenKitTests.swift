@@ -17,6 +17,19 @@ import Testing
     }
 }
 
+@Suite struct MediaAppsTests {
+    @Test func recognisesPlayersNotAudioTools() {
+        #expect(MediaApps.isMedia(bundleID: "com.google.Chrome.helper"))
+        #expect(MediaApps.isMedia(bundleID: "com.spotify.client"))
+        #expect(MediaApps.isMedia(bundleID: "com.apple.WebKit.GPU"))
+        #expect(!MediaApps.isMedia(bundleID: "com.shure.motivmix"))
+        #expect(!MediaApps.isMedia(bundleID: "com.jacobhokanson.SoloVolume"))
+        #expect(!MediaApps.isMedia(bundleID: "us.zoom.xos"))
+        #expect(!MediaApps.isMedia(bundleID: "com.apple.musicrecognition"))
+        #expect(!MediaApps.isMedia(bundleID: nil))
+    }
+}
+
 @Suite struct ScreenTermsTests {
     @Test func keepsDistinctiveWords() {
         let screen = """
