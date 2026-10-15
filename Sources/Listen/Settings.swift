@@ -31,6 +31,12 @@ enum Settings {
         set { defaults.set(newValue, forKey: "useScreen") }
     }
 
+    /// Pause music and videos while you dictate. On by default.
+    static var pauseMedia: Bool {
+        get { defaults.object(forKey: "pauseMedia") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "pauseMedia") }
+    }
+
     /// Off by default. See TestLog.
     static var keepTestLog: Bool {
         get { defaults.bool(forKey: "keepTestLog") }

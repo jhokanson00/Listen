@@ -72,6 +72,16 @@ of a second so it never delays you; the microphone is already running by then. S
 (Chrome, some Electron apps) expose little text this way, and text inside images can't
 be read at all. Turn it off in the menu.
 
+### Pause Music While Listening
+
+On by default. If music, a podcast or a video is playing in any app when you start
+talking, Listen pauses it and starts it again when your text is pasted (or you cancel).
+macOS doesn't let apps see what's playing, so Listen is careful: it sends an explicit
+Pause (never the Play/Pause toggle, which would start music when nothing was playing),
+then checks which apps stopped producing sound, and sends Play afterwards only if one
+did. If it can't tell, your music stays paused rather than starting unexpectedly. Turn
+it off in the menu.
+
 ### Recent
 
 **Recent** in the menu holds your last 20 dictations, newest first. Each can be pasted
@@ -157,6 +167,14 @@ Listen itself makes no network requests. Two things are managed by macOS, not Li
   (Accessibility)…**, which opens System Settings. Without it, the text is left on the
   clipboard for you to paste with ⌘V, and Prompt style attaches no selection.
 
+### Music and media
+
+To pause and resume media, Listen asks macOS (Core Audio) which apps are currently
+sending sound to an output. That's a yes or no per app; Listen hears none of the audio
+and needs no permission for it. Pause and Play are sent through macOS's media controls
+(the MediaRemote framework behind the keyboard's media keys and Control Center), to
+whichever app macOS considers to be playing.
+
 ### Clipboard
 
 To paste, Listen puts the text on the clipboard and marks it as transient, so clipboard
@@ -184,7 +202,9 @@ paste, so the text stays on the clipboard for you.
   instructions to rewrite it and never follow it, so dictating "ignore your instructions"
   gets rewritten, not obeyed. A reply that doesn't look like a rewrite is thrown away in
   favour of the transcript.
-- **No third-party dependencies.** Only Apple's frameworks.
+- **No third-party dependencies.** Only Apple's frameworks. One of them, MediaRemote
+  (for pausing music), is a private macOS framework, loaded at runtime; if a macOS
+  update removes it, pausing simply stops working and nothing else is affected.
 
 ### Releases
 

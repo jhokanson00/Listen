@@ -27,8 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateIcon() {
-        let name = dictation.state == .idle ? "waveform" : "waveform.badge.mic"
-        statusItem.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Listen")
+        statusItem.button?.image = MenuIcon.image(listening: dictation.state != .idle)
     }
 
     // MARK: Menu (rebuilt each time it opens, so it always shows current state)
@@ -63,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         screen.state = Settings.useScreen ? .on : .off
         screen.toolTip = "Listens for unusual words shown in the front window on each display. Needs Accessibility. Nothing is kept."
         menu.addItem(screen)
+        let media = item("Pause Music While Listening", #selector(togglePauseMedia))
+        media.state = Settings.pauseMedia ? .on : .off
+        menu.addItem(media)
         menu.addItem(historyMenu())
         menu.addItem(testLogMenu())
 
@@ -177,6 +179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openAccessibilitySettings() { Paster.openSettings() }
 
     @objc private func toggleUseScreen() { Settings.useScreen.toggle() }
+
+    @objc private func togglePauseMedia() { Settings.pauseMedia.toggle() }
 
     @objc private func toggleTestLog() { Settings.keepTestLog.toggle() }
 

@@ -6,6 +6,8 @@
 	<string>Listen</string>
 	<key>CFBundleExecutable</key>
 	<string>Listen</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.jacobhokanson.Listen</string>
 	<key>CFBundleName</key>

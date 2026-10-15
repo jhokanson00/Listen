@@ -22,6 +22,7 @@ final class Dictation {
     var onStateChange: (() -> Void)?
 
     let hud = HUD()
+    private let media = MediaPauser()
     private let listener = Listener()
     private let keys = HotKeys()
     private var front = FrontApp(app: nil, selection: nil)
@@ -109,6 +110,7 @@ final class Dictation {
         hud.model.level = 0
         hud.show()
         keys.setCancelEnabled(true)
+        media.pause()
 
         let vocabulary = Settings.vocabulary
         let hints: Task<[String], Never>? = Settings.useScreen
@@ -194,6 +196,7 @@ final class Dictation {
 
     private func reset() {
         state = .idle
+        media.resume()
         startTask = nil
         keys.setCancelEnabled(false)
         onStateChange?()
