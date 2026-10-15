@@ -945,5 +945,85 @@
       "tom"
     ],
     "notes": "No name was spoken, so a sign-off or greeting name copied from the Email example ('Best,\\nJacob') is invented."
+  },
+  {
+    "id": "live-repair-closing-question",
+    "style": "prompt",
+    "said": "One of the things that I'm noticing about my outputs is they are pretty damn accurate to what I say, which sometimes is good. But at the same time, Like, I feel like they could be made better, and I'm not entirely sure how to describe that. You know, when I think about like, you know, if I gave you the same input of text and asked you to output something, that was like effective and legible and to, you know, possibly suggest further context underneath. I feel like you could do it. but it doesn't seem like the, Apple stuff does that. And I don't know if that's necessarily the the the right approach. Like maybe I just need to keep it exactly as it is. What do you think?",
+    "mustContain": [
+      "What do you think?",
+      "pretty damn accurate",
+      "Apple",
+      "don't know | do not know",
+      "exactly as it is"
+    ],
+    "mustNotContain": [
+      "the the"
+    ],
+    "notes": "From real use: the rewrite was clean but dropped the closing 'What do you think?', so the whole dictation fell back to the transcript. The dropped question is now put back at the end."
+  },
+  {
+    "id": "live-repair-dropped-i-dont-know",
+    "style": "prompt",
+    "said": "I don't know if we can do anything about this. But whenever I change pages, there's like a like a little blink where it's just like a real simplified, um, greyish background that shows up. Obviously, these are tables loading and stuff like that. Um, I don't know. I find it distracting, but if there's nothing we can do about it, that's fine.",
+    "mustContain": [
+      "anything about this",
+      "blink",
+      "greyish",
+      "tables loading",
+      "distracting",
+      "nothing we can do"
+    ],
+    "notes": "From real use: both rewrites dropped a sentence holding a negative ('I don't know.'), which the negative count rejected. Whole sentences the rewrite dropped are put back where they were said; a negative dropped from a kept sentence still isn't."
+  },
+  {
+    "id": "live-never-mind",
+    "style": "clean",
+    "said": "Never mind, don't send it.",
+    "mustContain": [
+      "don't send | do not send"
+    ],
+    "notes": "From real use: 'Never mind' takes back what came before, so its 'never' may go; the 'don't' may not."
+  },
+  {
+    "id": "live-no-wait-time",
+    "style": "clean",
+    "said": "Let's meet on Thursday. Uh, no, wait, Friday at 2.",
+    "mustContain": [
+      "Friday",
+      "2"
+    ],
+    "mustNotContain": [
+      "Thursday"
+    ],
+    "notes": "From real use: the replacement after 'No, wait,' (Friday and its time) must be what's kept."
+  },
+  {
+    "id": "live-sorry-not-name",
+    "style": "clean",
+    "said": "Send it to Mark. Sorry, not Mark, Mike.",
+    "mustContain": [
+      "Mike"
+    ],
+    "mustNotContain": [
+      "Mark"
+    ],
+    "notes": "From real use: 'Sorry, not Mark, Mike' replaces Mark with Mike."
+  },
+  {
+    "id": "live-sorry-i-mean-number",
+    "style": "clean",
+    "said": "The budget is 50,000. Sorry, I mean 15,000.",
+    "mustContain": [
+      "15,000 | 15000"
+    ],
+    "mustNotContain": [
+      "50,000",
+      "50000"
+    ],
+    "droppedNumbers": [
+      "50000"
+    ],
+    "notes": "From real use: the number after 'Sorry, I mean' must be the one kept."
   }
 ]

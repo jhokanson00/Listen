@@ -8,6 +8,10 @@ public struct Attempt: Codable, Sendable {
     /// What the model returned, before tidying. nil if it threw.
     public let reply: String?
     public let accepted: Bool
+    /// Why the reply couldn't be used as it came; empty when it could.
+    public let rejections: [Output.Rejection]
+    /// Accepted only once the sentences it dropped were put back from the transcript.
+    public let repaired: Bool
     public let error: String?
     public let seconds: Double
 }
@@ -38,8 +42,9 @@ public enum Rewriter {
         }
     }
 
-    /// The text to paste. A styled rewrite that changes what you meant is retried as
-    /// Clean, and if that fails too the transcript is used: you never lose what you said.
+    /// The text to paste. A rewrite that only dropped a sentence gets it back from the
+    /// transcript. A styled rewrite that changes what you meant is retried as Clean, and
+    /// if that fails too the transcript is used: you never lose what you said.
     public static func rewrite(_ heard: String, style: Style, vocabulary: [String]) async -> Rewrite {
         var transcript = heard
         if style != .raw {
@@ -105,7 +110,8 @@ public enum Rewriter {
     private static func attemptRewrite(_ transcript: String, style: Style) async -> (text: String?, record: Attempt) {
         let start = Date()
         guard let session = makeSession(style) else {
-            return (nil, Attempt(style: style, reply: nil, accepted: false, error: "No instructions", seconds: 0))
+            return (nil, Attempt(style: style, reply: nil, accepted: false, rejections: [], repaired: false,
+                                 error: "No instructions", seconds: 0))
         }
         // A rewrite is about as long as what was said; anything far longer is an answer
         // that would be rejected anyway, so stop generating early.
@@ -114,12 +120,17 @@ public enum Rewriter {
             let reply = try await session.respond(
                 to: Instructions.wrap(transcript),
                 options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: limit))
-            let text = Output.tidy(reply.content, transcript: transcript)
-            return (text, Attempt(style: style, reply: reply.content, accepted: text != nil, error: nil,
+            let review = Output.review(reply.content, transcript: transcript)
+            // A rewrite that only left a sentence out gets it back from the transcript,
+            // which beats retrying or pasting the transcript; nothing else is repaired.
+            let repaired = review.rejections.isEmpty ? nil : Output.repair(review, transcript: transcript)
+            let text = review.rejections.isEmpty ? review.text : repaired
+            return (text, Attempt(style: style, reply: reply.content, accepted: text != nil,
+                                  rejections: review.rejections, repaired: repaired != nil, error: nil,
                                   seconds: Date().timeIntervalSince(start)))
         } catch {
-            return (nil, Attempt(style: style, reply: nil, accepted: false, error: String(describing: error),
-                                 seconds: Date().timeIntervalSince(start)))
+            return (nil, Attempt(style: style, reply: nil, accepted: false, rejections: [], repaired: false,
+                                 error: String(describing: error), seconds: Date().timeIntervalSince(start)))
         }
     }
 
