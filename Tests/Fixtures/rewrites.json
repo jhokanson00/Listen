@@ -759,5 +759,18 @@
       "passed. ship it"
     ],
     "notes": "Two real sentences must stay two sentences."
+  },
+  {
+    "id": "live-no-invented-greeting",
+    "style": "email",
+    "said": "Okay, that sounds great.",
+    "mustContain": [
+      "sounds great"
+    ],
+    "mustNotContain": [
+      "tom",
+      "hi "
+    ],
+    "notes": "From real use: Email style added 'Hi Tom,' copied from its own example."
   }
 ]

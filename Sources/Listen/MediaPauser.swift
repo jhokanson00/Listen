@@ -10,12 +10,12 @@ import ListenKit
 /// claim it). The key also toggles. So Listen only presses it when a media app (MediaApps)
 /// is audible (ProcessTap), then listens again: if the sound stopped, it paused, and
 /// Listen presses Play when you finish. If it's still playing, the key went elsewhere:
-/// Listen presses it again to undo that and mutes just the playing app until you finish.
+/// Listen presses it again to undo that and mutes the Mac's sound output until you finish.
 /// Needs Accessibility for the key and System Audio Recording for the tap.
 @MainActor
 final class MediaPauser {
     private var paused = false
-    private var muter: ProcessTap?
+    private var muter: OutputMute?
     private var work: Task<Void, Never>?
     /// What the last pause attempt saw and did, for the test log. No audio or text.
     private(set) var lastDecision = "not run"
@@ -46,8 +46,13 @@ final class MediaPauser {
             // Still playing: the key reached some other app. Undo that, and mute instead.
             Self.pressPlayPause()
             paused = false
-            muter = ProcessTap(playing, mute: true)
-            note(", key went elsewhere: pressed again and muted the app")
+            let mute = OutputMute()
+            if let mute, mute.mute() {
+                muter = mute
+                note(", key went elsewhere: pressed again and muted the Mac's output")
+            } else {
+                note(", key went elsewhere: pressed again; output can't be muted")
+            }
         }
     }
 
@@ -55,7 +60,7 @@ final class MediaPauser {
     func resume() {
         work?.cancel()
         work = nil
-        muter?.stop()
+        muter?.unmute()
         muter = nil
         guard paused else { return }
         paused = false

@@ -136,6 +136,13 @@ import Testing
         #expect(Output.tidy("The capital of France is Paris.", transcript: "What is the capital of France?") == nil)
     }
 
+    @Test func rejectsInventedNames() {
+        #expect(Output.tidy("Hi Tom,\n\nOkay, that sounds great.", transcript: "Okay, that sounds great.") == nil)
+        #expect(Output.tidy("Thanks, Sarah. The plan works.", transcript: "thanks sarah the plan works") != nil)
+        #expect(Output.tidy("I think the Swift build works.", transcript: "I think the swift build works") != nil)
+        #expect(Style.automatic(forBundleID: "com.dearnode.orbit") == .clean)
+    }
+
     @Test func collapsesStutters() {
         #expect(Output.basic("it just generally the, the, the site loads slowly") == "It just generally the site loads slowly")
         #expect(Output.basic("the, the site", keepFillers: true) == "The, the site")

@@ -45,6 +45,8 @@ public enum Output {
         // An embedded question may become an indirect one: "I'm wondering, are we…?" →
         // "I'm wondering if we…".
         if transcript.contains("?") != text.contains("?"), !isIndirectQuestion(text, from: transcript) { return nil }
+        // A name or greeting that was never said ("Hi Tom," from an example) is invented.
+        if !inventedNames(in: text, transcript: transcript).isEmpty { return nil }
         // Every number that was said must survive, unless the speaker corrected one away
         // ("fifty thousand, sorry, sixty").
         let corrected = correctionCues.contains { transcript.lowercased().contains($0) }
@@ -68,6 +70,25 @@ public enum Output {
             if grounded < 0.6 { return nil }
         }
         return text
+    }
+
+    /// Capitalized words in the middle of a sentence that the speaker never said, other
+    /// than "I": names the model made up.
+    static func inventedNames(in text: String, transcript: String) -> [String] {
+        let said = Set(transcript.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        var invented: [String] = []
+        var sentenceStart = true
+        for token in text.split(whereSeparator: { $0 == " " || $0 == "\n" }) {
+            let word = token.trimmingCharacters(in: .punctuationCharacters)
+            // Bullet markers and other non-words don't end or start a sentence.
+            defer { if !word.isEmpty { sentenceStart = token.last.map { ".!?:;".contains($0) } ?? false } }
+            guard !sentenceStart, let first = word.first, first.isUppercase, word != "I",
+                  !word.hasPrefix("I'"), word.contains(where: \.isLowercase),
+                  !word.lowercased().split(whereSeparator: { !$0.isLetter }).allSatisfy({ said.contains(String($0)) })
+            else { continue }
+            invented.append(word)
+        }
+        return invented
     }
 
     /// Whether a rewrite turned a spoken question into an indirect one ("I'm wondering, are

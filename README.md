@@ -33,6 +33,9 @@ In every style except Raw, "quote … end quote" becomes quotation marks. In Pro
 spoken code becomes code: "auth dot swift" → `auth.swift`, "user underscore id" →
 `user_id`, "localhost colon 3000 slash settings" → `localhost:3000/settings`.
 
+A rewrite that adds a name you didn't say (a "Hi Tom," borrowed from an example) is
+rejected.
+
 In every style except Raw, when you correct yourself ("no wait", "actually", "scratch
 that"), only the corrected version is kept, and names, numbers and technical terms are
 kept exactly.
@@ -45,7 +48,7 @@ start talking.
   and Hyper.
 - **Message** in chat apps: Slack, Messages, WhatsApp, Discord, Signal, Telegram and
   Microsoft Teams.
-- **Email** in mail apps: Mail, Outlook, Spark, Superhuman and Orbit.
+- **Email** in mail apps: Mail, Outlook, Spark and Superhuman.
 - **Clean** everywhere else.
 
 To use one style everywhere, pick it under **Style** in the menu.
@@ -92,9 +95,10 @@ key toggles, so Listen is careful:
 2. It listens again a moment later. If the sound stopped, the music paused, and Listen
    presses Play when you finish.
 3. If it's still playing, the key reached another app. Listen presses it again to undo
-   that and mutes just the playing app until you finish; the music keeps going silently.
+   that and mutes the Mac's sound output until you finish, then puts it back exactly as
+   it was; the music keeps going silently.
 
-Needs Accessibility (for the key) and System Audio Recording (to measure and mute). Turn
+Needs Accessibility (for the key) and System Audio Recording (to measure loudness). Turn
 it off in the menu.
 
 ### Recent
@@ -176,7 +180,7 @@ Listen itself makes no network requests. Two things are managed by macOS, not Li
   microphone only while it's recording: while you hold the shortcut, or between the two
   taps. If you said no, the menu shows **Allow Microphone…**, which opens System Settings.
 - **System Audio Recording:** asked the first time music is playing when you start
-  talking. Used only to measure, and if needed mute, media apps as described above. Without it, Listen never pauses
+  talking. Used only to measure how loud media apps are, as described above. Without it, Listen never pauses
   media. Change it in System Settings → Privacy & Security → Screen & System Audio
   Recording.
 - **Accessibility:** used for four things: reading the selected text in the front app
@@ -194,7 +198,8 @@ sending sound to an output, and which app each one is; that's a yes or no per ap
 needs no permission. If a media app is, Listen briefly taps that app's output (and only
 that app's) to measure its peak loudness for a fifth of a second, keeps only that one
 number, and discards the audio; nothing is recorded, stored or sent. When the Play/Pause
-key misses, the same kind of tap mutes that app until you finish talking. Pausing and resuming
+key misses, Listen mutes the output device (its mute switch, or its volume if it has none)
+and restores it when you finish talking. Pausing and resuming
 is a synthesized Play/Pause media key, which macOS delivers to the app playing media.
 
 ### Clipboard

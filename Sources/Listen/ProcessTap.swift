@@ -2,11 +2,10 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 
-/// A Core Audio process tap on specific apps (macOS asks once for System Audio Recording).
-/// Listen uses it two ways: to measure how loud media is, so it pauses only what you can
-/// hear, and, if the Play/Pause key reached the wrong app, to mute just the playing app
-/// until you finish. It keeps only the loudest sample level and stores or sends nothing.
-/// Without the permission it hears silence, so Listen doesn't pause.
+/// A Core Audio process tap on specific apps (macOS asks once for System Audio Recording),
+/// used to measure how loud media is so Listen pauses only what you can hear and can tell
+/// whether a pause worked. It keeps only the loudest sample level and stores or sends
+/// nothing. Without the permission it hears silence, so Listen doesn't pause.
 final class ProcessTap: @unchecked Sendable {
     /// About -50 dBFS: quieter than this is silence, or a paused player's open channel.
     static let threshold: Float = 0.003
@@ -19,13 +18,13 @@ final class ProcessTap: @unchecked Sendable {
     private let lock = NSLock()
     private var loudest: Float = 0
 
-    /// Starts listening to (and with `mute`, silencing) the given Core Audio process objects.
-    init(_ processes: [AudioObjectID], mute: Bool) {
+    /// Starts listening to the given Core Audio process objects.
+    init(_ processes: [AudioObjectID]) {
         guard !processes.isEmpty, let output = Self.defaultOutputUID() else { failure = "no output device"; return }
 
         let tap = CATapDescription(stereoMixdownOfProcesses: processes)
         tap.uuid = UUID()
-        tap.muteBehavior = mute ? .muted : .unmuted
+        tap.muteBehavior = .unmuted
         tap.isPrivate = true
         let tapStatus = AudioHardwareCreateProcessTap(tap, &tapID)
         guard tapStatus == noErr else { failure = "tap failed \(tapStatus)"; return }
@@ -58,7 +57,7 @@ final class ProcessTap: @unchecked Sendable {
     /// The loudest sample level heard since the tap started.
     var peak: Float { lock.withLock { loudest } }
 
-    /// Stops listening and, if muting, lets the apps be heard again.
+    /// Stops listening.
     func stop() {
         if let proc {
             AudioDeviceStop(device, proc)
@@ -78,7 +77,7 @@ final class ProcessTap: @unchecked Sendable {
     /// The loudest level the apps reach over a short listen; 0 if they couldn't be measured.
     static func measure(_ processes: [AudioObjectID], for duration: Duration = .milliseconds(200)) async
         -> (peak: Float, failure: String?) {
-        let tap = ProcessTap(processes, mute: false)
+        let tap = ProcessTap(processes)
         guard tap.failure == nil else { return (0, tap.failure) }
         try? await Task.sleep(for: duration)
         tap.stop()
