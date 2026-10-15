@@ -43,79 +43,206 @@ public enum Output {
         // A question that comes back without a question mark was answered, not edited;
         // a question mark that wasn't spoken means a statement was turned into a question.
         // An embedded question may become an indirect one: "I'm wondering, are we…?" →
-        // "I'm wondering if we…".
+        // "I'm wondering if we…". A sentence worded as a question may get its "?" even
+        // though the speech engine ended it with a period.
         if transcript.contains("?") != text.contains("?"), !isIndirectQuestion(text, from: transcript),
-           !(text.contains("?") && soundsLikeQuestion(transcript)) { return nil }
+           !(text.contains("?") && questionsAlign(text, with: transcript)) { return nil }
         // Content copied from the instructions' examples instead of what was said.
         if borrowedFromExamples(text, transcript: transcript).count >= 2 { return nil }
         // A name or greeting that was never said ("Hi Tom," from an example) is invented.
         if !inventedNames(in: text, transcript: transcript).isEmpty { return nil }
-        // Every number that was said must survive, unless the speaker corrected one away
-        // ("fifty thousand, sorry, sixty").
+        // Every number that was said must survive, as often as it was said ("16, 16, 8, 8"
+        // is four values), unless the speaker corrected one away ("fifty thousand, sorry,
+        // sixty").
         let corrected = correctionCues.contains { transcript.lowercased().contains($0) }
-        if !corrected, !Set(numbers(transcript)).isSubset(of: Set(numbers(text))) { return nil }
+        if !corrected, !lostNumbers(transcript, in: text).isEmpty { return nil }
         // Much shorter means points were dropped, not just fillers.
         if spoken >= 12, Double(written) < Double(spoken) * 0.4 { return nil }
         // A changed number of negatives flips the meaning ("don't not include" → "don't
-        // include", "I said probably" → "I said no").
-        // A negative in an abandoned fragment ("not the, just the, like not the active
-        // ones") may go; one that was never said may not appear.
-        // Negatives that are part of a correction phrase ("no wait", "sorry, not") go with it.
-        let lostNegations = negations(withoutCorrectionPhrases(transcript)) - negations(text)
-        if lostNegations < 0 || lostNegations > abandonedNegations(transcript) { return nil }
+        // include", "I said probably" → "I said no"), so one that was never said may not
+        // appear. A negative may go only if it belonged to a correction phrase ("no wait",
+        // "sorry, not", "Tuesday, no, Wednesday"), which goes along with what it
+        // corrected, or to a fragment the speaker cut off ("not the, just the, like not
+        // the active ones").
+        let saidNegations = negations(transcript), keptNegations = negations(text)
+        let mayDrop = saidNegations - negations(withoutCorrectionPhrases(transcript)) + abandonedNegations(transcript)
+        if keptNegations > saidNegations || saidNegations - keptNegations > mayDrop { return nil }
+        // Counting negatives can't tell which side of "on, no, off" was kept: the
+        // replacement must be there.
+        if !keepsReplacements(text, transcript: transcript) { return nil }
         // Most of what was said must still be there, and most of what's written must have
         // been said: catches dropped asides and sentences, softened swearing, and replies in
         // another language or answers instead of rewrites.
         let said = Set(contentWords(transcript)), wrote = Set(contentWords(text))
+        // A name the rewrite joined from words said apart ("java script" → JavaScript)
+        // keeps those words and was said.
+        let joins = Set(text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+            .filter(saidTogether(transcript).contains))
+        let joinedStems = Set(joins.map(stem))
         // A correction legitimately deletes what it replaced, so coverage isn't checked then.
         if said.count >= 4, !corrected {
-            let kept = Double(said.intersection(wrote).count) / Double(said.count)
+            let keptWords = said.filter { word in wrote.contains(word) || joins.contains { $0.contains(word) } }
+            let kept = Double(keptWords.count) / Double(said.count)
             if kept < 0.7 { return nil }
         }
         if wrote.count >= 4 {
-            let grounded = Double(wrote.intersection(said).count) / Double(wrote.count)
+            let grounded = Double(wrote.filter { said.contains($0) || joinedStems.contains($0) }.count) / Double(wrote.count)
             if grounded < 0.6 { return nil }
         }
         return text
     }
 
+    /// Runs of two to four words said one after another, written as one ("swift UI" →
+    /// "swiftui", "git hub" → "github"): what the model may join into a single name.
+    static func saidTogether(_ transcript: String) -> Set<String> {
+        let tokens = transcript.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        var runs = Set<String>()
+        for length in 2...4 where tokens.count >= length {
+            for start in 0...(tokens.count - length) { runs.insert(tokens[start..<start + length].joined()) }
+        }
+        return runs
+    }
+
     /// Capitalized words in the middle of a sentence that the speaker never said, other
     /// than "I": names the model made up.
     static func inventedNames(in text: String, transcript: String) -> [String] {
+        // Every word said, and runs said together that the model may join into one name
+        // ("swift UI" → SwiftUI, "git hub" → GitHub, "java script" → JavaScript).
         let said = Set(transcript.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+            .union(saidTogether(transcript))
         var invented: [String] = []
-        var sentenceStart = true
-        for token in text.split(whereSeparator: { $0 == " " || $0 == "\n" }) {
-            let word = token.trimmingCharacters(in: .punctuationCharacters)
-            // Bullet markers and other non-words don't end or start a sentence.
-            defer { if !word.isEmpty { sentenceStart = token.last.map { ".!?:;".contains($0) } ?? false } }
-            guard !sentenceStart, let first = word.first, first.isUppercase, word != "I",
-                  !word.hasPrefix("I'"), word.contains(where: \.isLowercase),
-                  !word.lowercased().split(whereSeparator: { !$0.isLetter }).allSatisfy({ said.contains(String($0)) })
-            else { continue }
-            invented.append(word)
+        // Each line starts a sentence: a bullet, or the line after a greeting.
+        for line in text.split(separator: "\n") {
+            var sentenceStart = true
+            for token in line.split(separator: " ") {
+                let word = token.trimmingCharacters(in: .punctuationCharacters).replacingOccurrences(of: "’", with: "'")
+                // Bullet markers and other non-words don't end or start a sentence.
+                defer { if !word.isEmpty { sentenceStart = token.last.map { ".!?:;".contains($0) } ?? false } }
+                guard !sentenceStart, let first = word.first, first.isUppercase, word != "I",
+                      !word.hasPrefix("I'"), word.contains(where: \.isLowercase) else { continue }
+                // Said piece by piece, or said whole and respelled ("wifi" → Wi-Fi).
+                let pieces = word.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+                if pieces.allSatisfy(said.contains) || said.contains(pieces.joined()) { continue }
+                invented.append(word)
+            }
         }
         return invented
     }
 
-    /// Content words in a rewrite that the speaker never said but the worked examples
-    /// contain ("weekly", "monthly"): the model copying an example.
+    /// Distinctive words in a rewrite that the speaker never said but the worked examples
+    /// contain ("neighbor", "beans"): the model copying an example. A word counts as said
+    /// when a longer form of it was ("neighborhood" covers "neighbor").
     static func borrowedFromExamples(_ text: String, transcript: String) -> [String] {
         let said = Set(contentWords(transcript))
         let examples = Set(Instructions.exampleWords.map(stem))
-        return Set(contentWords(text)).filter { !said.contains($0) && examples.contains($0) && $0.count >= 4 }.sorted()
+        return Set(contentWords(text)).filter { word in
+            word.count >= 4 && examples.contains(word) && !said.contains { $0.hasPrefix(word) }
+        }.sorted()
     }
 
-    /// Whether a sentence in the transcript is worded as a question even though the speech
-    /// engine ended it with a period ("Is having the credential there the right place.").
-    static func soundsLikeQuestion(_ transcript: String) -> Bool {
-        let starters: Set<String> = ["is", "are", "was", "were", "do", "does", "did", "can", "could", "should",
-                                     "would", "will", "have", "has", "what", "why", "how", "where", "when", "who",
-                                     "which", "isn't", "aren't", "don't", "doesn't", "shouldn't", "can't"]
-        return transcript.split(whereSeparator: { ".!?\n".contains($0) }).contains { sentence in
-            let first = sentence.split(separator: " ").first.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
-            return first.map(starters.contains) ?? false
+    /// Whether every "?" a rewrite added is on a sentence the speaker worded as a question,
+    /// though the speech engine ended it with a period ("Is having the credential there the
+    /// right place."). Each such spoken sentence covers one "?", on a written sentence that
+    /// opens with the same two words. "Don't touch the database", "Do it now" or "When the
+    /// build finishes, …" cover none, so a statement turned into a question is still caught.
+    public static func questionsAlign(_ text: String, with transcript: String) -> Bool {
+        var openers: [String] = []
+        for sentence in sentences(transcript) {
+            // The sentence, and each clause after a pause in it ("I was going to ask, do
+            // you know…").
+            for part in [sentence.text] + clauses(sentence.text).dropFirst() {
+                let words = spokenWords(part)
+                if isWordedAsQuestion(words) { openers.append(opener(words)) }
+            }
         }
+        for sentence in sentences(text) where sentence.asks {
+            // The question is the whole sentence or its last clause.
+            let candidates = [sentence.text, clauses(sentence.text).last ?? sentence.text].map { opener(spokenWords($0)) }
+            guard let index = openers.firstIndex(where: candidates.contains) else { return false }
+            openers.remove(at: index)
+        }
+        return true
+    }
+
+    /// The sentences of a text and whether each ends in "?". A sentence ends at ".", "?"
+    /// or "!" before a space, or at a line break, so "auth.swift" stays one word.
+    private static func sentences(_ text: String) -> [(text: String, asks: Bool)] {
+        var result: [(text: String, asks: Bool)] = []
+        var current = ""
+        func close(asking: Bool) {
+            if !current.trimmingCharacters(in: .whitespaces).isEmpty { result.append((current, asking)) }
+            current = ""
+        }
+        let characters = Array(text)
+        for (index, character) in characters.enumerated() {
+            if character == "\n" { close(asking: false); continue }
+            current.append(character)
+            guard ".?!".contains(character) else { continue }
+            // Closing quotes and brackets may come between the mark and the space.
+            var next = index + 1
+            while next < characters.count, "”’\"')]".contains(characters[next]) { next += 1 }
+            if next == characters.count || characters[next].isWhitespace { close(asking: character == "?") }
+        }
+        close(asking: false)
+        return result
+    }
+
+    /// The parts of a sentence between pauses (",", ";" or ":" before a space).
+    private static func clauses(_ sentence: String) -> [String] {
+        sentence.replacingOccurrences(of: #"[,;:]\s"#, with: "\n", options: .regularExpression)
+            .split(separator: "\n").map(String.init)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    /// The words of a sentence or clause, without punctuation or the fillers that may
+    /// open it ("So, is it…").
+    private static func spokenWords(_ text: String) -> [String] {
+        let leading: Set<String> = ["so", "okay", "ok", "and", "but", "um", "uh", "well", "oh", "also", "now",
+                                    "hey", "alright", "anyway", "actually", "like", "yeah"]
+        var words = text.replacingOccurrences(of: "’", with: "'").split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'"))) }
+            .filter { !$0.isEmpty }
+        while let first = words.first, leading.contains(first.lowercased()) { words.removeFirst() }
+        return words
+    }
+
+    /// The first two words of a sentence, lowercased: what a question keeps when rewritten.
+    private static func opener(_ words: [String]) -> String {
+        words.prefix(2).map { $0.lowercased() }.joined(separator: " ")
+    }
+
+    /// A sentence worded as a question: "is the…", "do you…", "can I…", "what if…", "how
+    /// do…", "why…". Not an instruction ("Don't touch…", "Have a look") unless a subject
+    /// follows, and not "When the build finishes…" or "What a mess".
+    private static func isWordedAsQuestion(_ words: [String]) -> Bool {
+        guard let first = words.first?.lowercased() else { return false }
+        let second = words.count > 1 ? words[1] : ""
+        let next = second.lowercased()
+        let be: Set<String> = ["is", "are", "was", "were", "am", "isn't", "aren't", "wasn't", "weren't"]
+        let auxiliaries: Set<String> = ["do", "does", "did", "don't", "doesn't", "didn't", "can", "could", "should",
+                                        "would", "will", "shall", "may", "might", "must", "has", "have", "had",
+                                        "can't", "couldn't", "shouldn't", "wouldn't", "won't", "hasn't", "haven't",
+                                        "hadn't"]
+        let subjects: Set<String> = ["i", "you", "we", "they", "he", "she", "it", "there", "this", "that", "these",
+                                     "those", "the", "a", "an", "my", "your", "our", "their", "his", "her", "its",
+                                     "anyone", "anybody", "someone", "somebody", "everyone", "everybody", "anything",
+                                     "something", "everything", "any", "some", "all", "each", "every", "either",
+                                     "neither", "both", "not"]
+        let wh: Set<String> = ["what", "where", "when", "which", "whose", "whom", "how"]
+        if be.contains(first) || first == "why" || first == "who" { return true }
+        if auxiliaries.contains(first) { return subjects.contains(next) || second.first?.isUppercase == true }
+        // "what's", "how's", "where'd".
+        if let apostrophe = first.firstIndex(of: "'"), wh.union(["who", "why"]).contains(String(first[..<apostrophe])) {
+            return true
+        }
+        if wh.contains(first) {
+            let follows: Set<String> = ["if", "about", "else", "not", "many", "much", "long", "often", "far", "come", "soon"]
+            if be.contains(next) || auxiliaries.contains(next) || follows.contains(next) { return true }
+            // "What time does…", "which file is…".
+            let third = words.count > 2 ? words[2].lowercased() : ""
+            return ["what", "which", "whose"].contains(first) && (be.contains(third) || auxiliaries.contains(third))
+        }
+        return false
     }
 
     /// Whether a rewrite turned a spoken question into an indirect one ("I'm wondering, are
@@ -168,42 +295,121 @@ public enum Output {
         words(text).filter { !fillers.contains($0) }
     }
 
-    /// How many negatives a text contains ("not", "never", "don't", …).
+    /// How many negatives a text contains ("not", "never", "don't", "none", "without", …).
     static func negations(_ text: String) -> Int {
         let lower = text.lowercased().replacingOccurrences(of: "’", with: "'")
         let tokens = lower.split(whereSeparator: { !$0.isLetter && $0 != "'" })
-        return tokens.filter { ["not", "no", "never", "nothing", "nobody", "nowhere", "neither", "nor", "cannot"].contains($0) || $0.hasSuffix("n't") }.count
+        let negatives: Set<String> = ["not", "no", "never", "nothing", "nobody", "nowhere", "neither", "nor", "none",
+                                      "nope", "nah", "without", "cannot"]
+        return tokens.filter { negatives.contains(String($0)) || $0.hasSuffix("n't") }.count
     }
 
     /// The text without correction phrases that contain a negative, whose negative is
-    /// expected to disappear along with what it corrected.
+    /// expected to disappear along with what it corrected. Only phrases used as a
+    /// correction count, never a real negative that looks like one: "no wait time", "not
+    /// that hard", "actually no one", "I'm sorry not angry" keep theirs.
     static func withoutCorrectionPhrases(_ text: String) -> String {
-        text.replacingOccurrences(of: #"(?i)\b(?:no,? wait|actually,? no|sorry,? not|scratch that|not that)\b"#,
-                                  with: " ", options: .regularExpression)
+        text.replacingOccurrences(of: correctionPhrases, with: " ", options: .regularExpression)
     }
 
-    /// Capitalizes the first letter of each sentence ("…automatically? yes" → "Yes").
-    public static func sentenceCase(_ text: String) -> String {
-        var result = ""
-        var capitalizeNext = true
-        for character in text {
-            if capitalizeNext, character.isLetter {
-                result += character.uppercased()
-                capitalizeNext = false
-                continue
-            }
-            result.append(character)
-            if ".?!".contains(character) { capitalizeNext = true }
-            else if !character.isWhitespace && !character.isLetter { capitalizeNext = capitalizeNext && "\"“(".contains(character) }
-            else if character.isLetter { capitalizeNext = false }
+    private static let correctionPhrases = "(?i)" + [
+        // "no wait", "No. Wait."
+        #"\bno[,.]?\s+wait\b(?!\s+(?:time|times|list|lists|period|periods|for|at)\b)"#,
+        // "actually no" on its own, before a pause or a new start ("actually no, the
+        // token…", "actually no I think…"); "no" before a noun is a real negative.
+        #"\bactually,?\s+no\b(?=\s*(?:[,.;:!?]|$)|\s+(?:wait|i|i'm|we|you|it|it's|that|that's|this|the|a|an|my|our|your|he|she|they|there|there's|let's|when|what|in|on|at)\b)"#,
+        // "Thursday, sorry, not Thursday": after a pause, not "I'm sorry not angry".
+        #"(?:^|(?<=[,.;:!?]\s))sorry,?\s+not\b"#,
+        // "the blue one, not that, the red one", not "not that hard".
+        #"\bnot that(?=\s*[,.;:!?])"#,
+        // A bare "no" between pauses: "Tuesday, no, Wednesday".
+        #"(?<=,\s)no(?=,)"#,
+        // A negative taken back: "I don't, I mean, I do", "It's not, actually, it is".
+        #"\b(?:not|never|\w+n['’]t)(?=,\s*(?:i mean|actually)\b)"#,
+        #"\bscratch that\b"#,
+    ].joined(separator: "|")
+
+    /// Whether a rewrite kept what the speaker corrected to with a bare "no" ("Turn the
+    /// alerts on, no, off" → "off"), not the value it replaced. Numbers are left to the
+    /// number check, since a rewrite may write them as digits.
+    static func keepsReplacements(_ text: String, transcript: String) -> Bool {
+        let pattern = try! NSRegularExpression(
+            pattern: #"(?i)(?<=,\s)no,\s+(?:(?:the|a|an|to|at|on|in|my|your|our|their)\s+)?(\p{L}{3,})"#)
+        // Words that start another correction ("no, wait, …") rather than the replacement.
+        let skipped: Set<String> = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                                    "eleven", "twelve", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+                                    "eighty", "ninety", "hundred", "thousand", "million", "billion",
+                                    "wait", "sorry", "actually", "scratch", "make", "not"]
+        let written = Set(words(text))
+        for match in pattern.matches(in: transcript, range: NSRange(transcript.startIndex..., in: transcript)) {
+            guard let range = Range(match.range(at: 1), in: transcript) else { continue }
+            let word = transcript[range].lowercased()
+            if skipped.contains(word) { continue }
+            if !written.contains(stem(word)) { return false }
         }
+        return true
+    }
+
+    /// Capitalizes the first letter of each sentence ("…automatically? yes" → "Yes"). A
+    /// sentence starts after ".", "?" or "!" and a space, so "auth.swift" and "e.g. the"
+    /// are left alone, and so are words with their own casing ("iOS", "macOS", "user_id").
+    /// `capitalizingFirst: false` leaves the start as it is, for text the model wrote.
+    public static func sentenceCase(_ text: String, capitalizingFirst: Bool = true) -> String {
+        var result = ""
+        var capitalizeNext = capitalizingFirst
+        var token = ""
+        func flush() {
+            guard !token.isEmpty else { return }
+            var word = token
+            // Only a letter after any opening quotes or brackets starts the sentence.
+            if capitalizeNext, let index = word.firstIndex(where: { !"\"“‘'([".contains($0) }),
+               word[index].isLetter, !keepsOwnCase(word) {
+                word.replaceSubrange(index...index, with: word[index].uppercased())
+            }
+            result += word
+            capitalizeNext = endsSentence(token)
+            token = ""
+        }
+        for character in text {
+            if character.isWhitespace {
+                flush()
+                result.append(character)
+            } else {
+                token.append(character)
+            }
+        }
+        flush()
         return result
     }
 
-    /// Negatives that start a fragment the speaker abandoned: a negative followed by at
-    /// most two words and a comma ("not the, just the…").
+    /// Whether a word ends a sentence: ".", "?" or "!" at its end (before any closing
+    /// quotes), and not an abbreviation such as "e.g.", "p.m." or "vs.".
+    private static func endsSentence(_ token: String) -> Bool {
+        var core = Substring(token)
+        while let last = core.last, "”’\"')]".contains(last) { core = core.dropLast() }
+        guard let mark = core.last, ".?!".contains(mark) else { return false }
+        guard mark == "." else { return true }
+        let word = core.dropLast().lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "\"“‘'(["))
+        let abbreviations: Set<String> = ["vs", "cf", "etc", "approx", "mr", "mrs", "ms", "dr", "st"]
+        return !word.contains(".") && !abbreviations.contains(word)
+    }
+
+    /// A word with its own casing that must not be capitalized: a capital after the first
+    /// letter (iOS, macOS), or a digit, ".", "_", "/", ":" or "@" (auth.swift, user_id, v2).
+    static func keepsOwnCase(_ token: some StringProtocol) -> Bool {
+        let core = token.trimmingCharacters(in: CharacterSet(charactersIn: "\"“‘'([").union(.punctuationCharacters))
+        return core.dropFirst().contains(where: \.isUppercase)
+            || core.contains(where: { $0.isNumber || "._/:@".contains($0) })
+    }
+
+    /// Negatives that start a fragment the speaker cut off and abandoned: a negative, at
+    /// most one more word, then a word that can't end a phrase, then a pause ("not the,
+    /// just the…", "don't want the, …"). A negative before a finished phrase ("Don't merge
+    /// it, the tests…") is meant, so it doesn't count. Counted once correction phrases are
+    /// removed, so a correction's negative isn't counted twice.
     static func abandonedNegations(_ text: String) -> Int {
-        let pattern = try! NSRegularExpression(pattern: "(?i)\\b(?:not|no|never|\\w+n't)\\b(?:\\s+\\w+){1,2},")
+        let text = withoutCorrectionPhrases(text)
+        let pattern = try! NSRegularExpression(pattern: #"(?i)\b(?:not|no|none|never|without|\w+n['’]t)(?:\s+\w+)?\s+(?:the|a|an|my|your|our|their|his|her|its|to|of|just|only),"#)
         return pattern.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
     }
 
@@ -214,6 +420,18 @@ public enum Output {
         return pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
             Range($0.range, in: text).map { text[$0].filter(\.isNumber) }
         }
+    }
+
+    /// Numbers said that a text doesn't keep, counting repeats: "16, 16, 8, 8" written as
+    /// "16, 8" loses a 16 and an 8.
+    public static func lostNumbers(_ said: String, in text: String) -> [String] {
+        var kept: [String: Int] = [:]
+        for number in numbers(text) { kept[number, default: 0] += 1 }
+        var lost: [String] = []
+        for number in numbers(said) {
+            if let count = kept[number], count > 0 { kept[number] = count - 1 } else { lost.append(number) }
+        }
+        return lost
     }
 
     /// Lowercased stems of words of three or more letters, for comparing what was said and
@@ -236,12 +454,18 @@ public enum Output {
         // Hesitation sounds carry no meaning, so dropping them is always safe.
         var text = keepFillers ? transcript : transcript.replacingOccurrences(
             of: "(?i)\\b(um+|uh+|erm+|hmm+)\\b[,.]?\\s*", with: "", options: .regularExpression)
-        // Stutters: "the, the, the site" → "the site".
+        // Stutters on short words: "the, the, the site" → "the site". Not numbers ("16,
+        // 16, 8, 8" are four values), words repeated for emphasis ("very, very") or the
+        // start of a contraction ("that, that's").
         if !keepFillers {
-            text = text.replacingOccurrences(of: "(?i)\\b(\\w+)(?:, \\1\\b)+", with: "$1", options: .regularExpression)
+            text = text.replacingOccurrences(
+                of: #"(?i)\b(the|a|an|to|of|in|on|at|for|from|with|and|or|but|so|if|is|was|are|i|it|we|you|he|she|they|that|this|my|our|your|can|will|just)(?:, \1\b(?!['’]))+"#,
+                with: "$1", options: .regularExpression)
         }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = text.first else { return text }
+        // Capitalize the first word unless it has its own casing ("iOS", "auth.swift").
+        guard let first = text.first,
+              !keepsOwnCase(text.prefix(while: { !$0.isWhitespace })) else { return text }
         text.replaceSubrange(text.startIndex...text.startIndex, with: String(first).uppercased())
         return text
     }
@@ -272,30 +496,88 @@ public enum Output {
     public static func numberedItems(_ text: String) -> NumberedItems? {
         let words = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
                      "nine": 9, "ten": 10]
-        let pattern = try! NSRegularExpression(
-            pattern: #"(?i)(?:\band\s+)?(?:\bfor\s+)?(?:\bnumber\s+|#\s?)(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\b[,:.]?\s*"#)
+        // A marker is "number N" (or "#N") and a pause or "is": "number one, …", "number
+        // two is …". It may have a lead-in ("and for number two", "as for number two",
+        // "moving on to number two"), captured so it stays out of the item before; a
+        // transition word only where a clause starts, so "…enough for now, and for number
+        // three" keeps its "now". Never after a determiner, possessive or "that's": "my
+        // number one priority", "the number two reason" and "…, that's number one" are
+        // ordinary uses of a number.
+        let pattern = try! NSRegularExpression(pattern: ##"""
+            (?ix)
+            ((?:\band\s+)?
+             (?:(?:^|(?<=[.,;:?!]\s)|(?<=\band\s))
+                (?:(?:then|next|now|also|so|okay|ok|as\ for|as\ to|regarding|moving\ on\ to|on\ to|onto)\b,?\s+)+)?
+             (?:\band\s+)?(?:\bfor\s+)?)
+            (?<!\b(?:the|a|my|your|our|his|her|their|its|this|that|that's|that’s|is|was)\s)
+            (?:\bnumber\s+|\#\s?)(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\b
+            (?:\s*[,:]|\.(?!\d)|\s+(?:is|was|would\s+be|will\s+be)\b[,:]?)\s*
+            """##)
         let matches = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
         var numbers: [Int] = []
         for match in matches {
-            guard let range = Range(match.range(at: 1), in: text) else { return nil }
+            guard let range = Range(match.range(at: 2), in: text) else { return nil }
             let token = text[range].lowercased()
             guard let n = words[token] ?? Int(token) else { return nil }
             numbers.append(n)
         }
         guard numbers.count >= 2, numbers == Array(1...numbers.count) else { return nil }
 
-        func trimmed(_ part: Substring) -> String {
-            part.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;")))
+        for (index, match) in matches.enumerated() {
+            let before = text[..<Range(match.range, in: text)!.lowerBound]
+            // A marker inside a spoken quote is part of what someone else said.
+            if before.filter({ $0 == "“" }).count > before.filter({ $0 == "”" }).count
+                || before.filter({ $0 == "\"" }).count % 2 == 1 { return nil }
+            // Each marker starts a clause: at the start, after a pause or with a lead-in
+            // ("…, to that for number two"). The first must start one before its lead-in
+            // too: in "Yes for number one, no for number two" each answer comes before its
+            // number, and splitting there would put it under the wrong one.
+            let hasLeadIn = match.range(at: 1).length > 0
+            if index == 0 || !hasLeadIn, !startsClause(before) { return nil }
         }
+
         var items: [String] = []
         for (index, match) in matches.enumerated() {
             let start = Range(match.range, in: text)!.upperBound
             let end = index + 1 < matches.count ? Range(matches[index + 1].range, in: text)!.lowerBound : text.endIndex
-            items.append(trimmed(text[start..<end]))
+            items.append(trimmedPart(text[start..<end]))
         }
         guard items.allSatisfy({ !$0.isEmpty }) else { return nil }
-        let intro = trimmed(text[..<Range(matches[0].range, in: text)!.lowerBound])
+        var intro = trimmedPart(text[..<Range(matches[0].range, in: text)!.lowerBound])
+        let introWords = intro.lowercased().replacingOccurrences(of: "’", with: "'")
+            .split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
+        // An intro that is only an answer ("Yes, for number one, …"), or a first item that
+        // starts with "and" or "but" ("…number one, and no for number two"), means the
+        // answers came before their numbers.
+        let answers: Set<String> = ["yes", "yeah", "yep", "yup", "no", "nope", "nah", "maybe", "sure", "correct",
+                                    "agreed", "definitely", "absolutely", "probably"]
+        if !introWords.isEmpty, introWords.count <= 2, introWords.allSatisfy(answers.contains) { return nil }
+        if let first = items.first?.lowercased(), first.hasPrefix("and ") || first.hasPrefix("but ") { return nil }
+        // An intro of only filler ("Okay,", "So") is no heading.
+        let fillers: Set<String> = ["so", "okay", "ok", "alright", "well", "and", "now", "um", "uh", "then"]
+        if introWords.allSatisfy(fillers.contains) { intro = "" }
         return NumberedItems(intro: intro, items: items)
+    }
+
+    /// Whether the text before a spoken item number ends a clause: nothing, or a pause
+    /// mark, once trailing fillers ("okay", "so") are set aside.
+    private static func startsClause(_ before: Substring) -> Bool {
+        let lead = String(before).replacingOccurrences(
+            of: #"(?i)(?:\b(?:so|okay|ok|alright|well|um|uh|and|now)\b[,.]?\s*)+$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = lead.last else { return true }
+        return ".,;:?!".contains(last)
+    }
+
+    /// A part of a numbered dictation without the pauses around it, or a lead-in to the
+    /// next number that the marker didn't take ("…slow. Moving on to", "…yes. Then").
+    private static func trimmedPart(_ part: Substring) -> String {
+        let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;"))
+        var text = part.trimmingCharacters(in: edges)
+        text = text.replacingOccurrences(
+            of: #"(?i)(?:^|(?<=[.?!]))\s*(?:(?:and|then|next|now|so|okay|ok|also|lastly|finally)\b,?\s*)*(?:as for|as to|regarding|moving on to|on to|onto)?\s*$"#,
+            with: "", options: .regularExpression)
+        return text.trimmingCharacters(in: edges)
     }
 
     /// Joins rewritten parts back into a numbered list under an optional lead line.
@@ -303,7 +585,41 @@ public enum Output {
         var lead = intro.trimmingCharacters(in: .whitespacesAndNewlines)
         if let last = lead.last, ",;.".contains(last) { lead.removeLast() }
         let list = items.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        return lead.isEmpty ? list : "\(lead):\n\(list)"
+        guard let last = lead.last else { return list }
+        // A lead that already ends in "?", "!" or ":" keeps its own mark.
+        return "?!:".contains(last) ? "\(lead)\n\(list)" : "\(lead):\n\(list)"
+    }
+
+    /// For an email answered by number: the spoken greeting at the start of the intro
+    /// ("Hi Sarah,") and a sign-off said as its own sentence at the end of the last item
+    /// ("… No. Thanks, Jacob"), taken out so they go on their own lines around the list,
+    /// as in any email. A sign-off is only taken when a name follows it, so an answer such
+    /// as "no, thanks" stays where it was said.
+    public static func emailFrame(_ numbered: NumberedItems) -> (greeting: String?, numbered: NumberedItems, signOff: String?) {
+        var intro = numbered.intro, items = numbered.items
+        var greeting: String?, signOff: String?
+        let greetingPattern = try! NSRegularExpression(
+            pattern: #"^(?i:hi|hello|hey|dear)\s+(?:[^\s,]+,|[^\s,]+\s+[^\s,]+,|[^\s,]+\s+[^\s,]+\s+[^\s,]+,|\p{Lu}[\p{L}'’-]*\b)\s*"#)
+        if let match = greetingPattern.firstMatch(in: intro, range: NSRange(intro.startIndex..., in: intro)),
+           let range = Range(match.range, in: intro) {
+            var line = intro[range].trimmingCharacters(in: .whitespaces)
+            if !line.hasSuffix(",") { line += "," }
+            greeting = line.prefix(1).uppercased() + line.dropFirst()
+            intro = trimmedPart(intro[range.upperBound...])
+        }
+        let signOffPattern = try! NSRegularExpression(
+            pattern: #"(?<=[.!?])\s+((?i:thanks|thank you|thanks again|best|cheers|regards|best regards|kind regards|sincerely|talk soon)),?\s+(\p{Lu}[\p{L}'’-]*)\.?$"#)
+        if let last = items.last,
+           let match = signOffPattern.firstMatch(in: last, range: NSRange(last.startIndex..., in: last)),
+           let whole = Range(match.range, in: last), let word = Range(match.range(at: 1), in: last),
+           let name = Range(match.range(at: 2), in: last) {
+            let remaining = trimmedPart(last[..<whole.lowerBound])
+            if !remaining.isEmpty {
+                signOff = last[word].prefix(1).uppercased() + last[word].dropFirst() + ",\n" + last[name]
+                items[items.count - 1] = remaining
+            }
+        }
+        return (greeting, NumberedItems(intro: intro, items: items), signOff)
     }
 
     /// Turns spoken punctuation into the real thing: "quote … end quote" becomes quotation

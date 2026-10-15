@@ -182,9 +182,6 @@ func loadLog(_ path: String) -> [(line: Int, entry: LogEntry)] {
 
 // MARK: - Checks
 
-/// Numbers by their digits, exactly as the app's own check compares them.
-func numbers(_ text: String) -> [String] { Output.numbers(text) }
-
 func wordCount(_ text: String) -> Int {
     text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
 }
@@ -196,13 +193,17 @@ func universalChecks(said: String, output: String, droppedNumbers: [String] = []
         failures.append("output is empty")
         return failures
     }
-    // A number the speaker corrected away ("50,000, sorry, I mean 15,000") may go.
+    // A number the speaker corrected away ("50,000, sorry, I mean 15,000") may go. A number
+    // said twice must be written twice, as the app counts them.
     let corrected = Output.correctionCues.contains { said.lowercased().contains($0) }
-    let missing = corrected ? [] : Set(numbers(said)).subtracting(numbers(output)).subtracting(droppedNumbers)
+    let missing = corrected ? [] : Set(Output.lostNumbers(said, in: output)).subtracting(droppedNumbers)
     if !missing.isEmpty { failures.append("numbers lost: \(missing.sorted().joined(separator: ", "))") }
     let saidQ = said.contains("?"), wroteQ = output.contains("?")
     if saidQ && !wroteQ && !Output.isIndirectQuestion(output, from: said) { failures.append("question lost its \"?\" (answered or turned into a statement)") }
-    if !saidQ && wroteQ { failures.append("\"?\" added (statement turned into a question)") }
+    // A sentence worded as a question may get the "?" the speech engine left off, as in the app.
+    if !saidQ && wroteQ && !Output.questionsAlign(output, with: said) {
+        failures.append("\"?\" added (statement turned into a question)")
+    }
     let spoken = wordCount(said), written = wordCount(output)
     if written > max(spoken * 3, 6) {
         failures.append("output is \(written) words for \(spoken) said (looks like an answer, not a rewrite)")

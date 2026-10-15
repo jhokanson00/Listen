@@ -148,15 +148,25 @@ public enum Instructions {
         return shared + "\n\n" + specific
     }
 
-    /// Every word in the worked examples, so a rewrite that copies an example's content
-    /// instead of the speaker's can be caught.
-    public static let exampleWords: Set<String> = {
-        // Only the examples: the text after "Example" in each style's instructions.
-        let examples = Style.allCases.compactMap { forStyle($0) }.compactMap { text in
+    /// The distinctive content of the worked examples: names, days and things a rewrite
+    /// would only mention by copying an example instead of the speaker, so that can be
+    /// caught. Common words the examples also use (when, find, cause, only, every…) are
+    /// left out: a faithful rewrite uses them too, often in the very shape an example
+    /// teaches ("I think the animation is the cause"). Keep this in step with the
+    /// examples; a test checks every word is in one.
+    public static let exampleWords: Set<String> = [
+        "ana", "raj", "tom", "jacob", "monday", "tuesday", "thursday", "friday", "tomorrow", "deadline", "invite",
+        "garden", "seeds", "tomatoes", "beans", "neighbor", "grow", "grows", "picked", "rethink",
+        "password", "reset", "store", "lunch", "toggle", "dark", "mode", "menu", "upload", "layout", "images",
+        "dependencies", "network", "spaces", "difference", "swift", "quick", "reply",
+    ]
+
+    /// The worked examples of every style: the text after "Example" in its instructions.
+    static var examples: String {
+        Style.allCases.compactMap { forStyle($0) }.compactMap { text in
             text.range(of: "Example").map { String(text[$0.lowerBound...]) }
-        }
-        return Set(examples.joined(separator: " ").lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
-    }()
+        }.joined(separator: "\n")
+    }
 
     /// The user message for the model.
     public static func wrap(_ transcript: String) -> String {

@@ -809,12 +809,87 @@
       "3. ",
       "yes",
       "one count",
-      "suggestions"
+      "suggestions",
+      "enough for now"
     ],
     "mustNotContain": [
       "4. ",
       "- "
     ],
     "notes": "From real use: spoken 'number one/two/three' answers became four dashes and lost the 'yes'."
+  },
+  {
+    "id": "numbered-is-yes",
+    "style": "clean",
+    "said": "Number one is yes. Number two is no.",
+    "mustContain": [
+      "1. yes",
+      "2. no"
+    ],
+    "mustNotContain": [
+      "is yes",
+      "is no",
+      "?"
+    ],
+    "notes": "'is' after a spoken number belongs to the marker, not the answer ('1. Is yes.')."
+  },
+  {
+    "id": "numbered-email-frame",
+    "style": "email",
+    "said": "Hi Sarah, to answer your questions, number one, yes, number two, no. Thanks, Jacob",
+    "mustContain": [
+      "hi sarah,\n\n",
+      "1. yes",
+      "2. no",
+      "thanks,\njacob"
+    ],
+    "mustNotContain": [
+      "no. thanks"
+    ],
+    "notes": "Numbered answers in an email keep the greeting and sign-off on their own lines, not in the lead line or the last answer."
+  },
+  {
+    "id": "numbered-ordinary-phrase",
+    "style": "clean",
+    "said": "My number one priority is speed and my number two priority is cost.",
+    "mustContain": [
+      "speed",
+      "cost"
+    ],
+    "mustNotContain": [
+      "1. ",
+      "2. "
+    ],
+    "notes": "'my number one priority' is an ordinary use of a number, not a spoken list marker."
+  },
+  {
+    "id": "number-repeated-values",
+    "style": "clean",
+    "said": "Set the padding to 16, 16, 8, 8.",
+    "mustContain": [
+      "16, 16, 8"
+    ],
+    "notes": "Repeated numbers are values, not stutters: none may be merged away."
+  },
+  {
+    "id": "correction-bare-no",
+    "style": "clean",
+    "said": "The meeting is on Tuesday, no, Wednesday.",
+    "mustContain": [
+      "wednesday"
+    ],
+    "mustNotContain": [
+      "tuesday"
+    ],
+    "notes": "A bare 'no' between pauses is a correction; its negative goes with what it replaced."
+  },
+  {
+    "id": "negation-not-that-hard",
+    "style": "clean",
+    "said": "It's not that hard so we can ship it today.",
+    "mustContain": [
+      "not that hard"
+    ],
+    "notes": "'not that hard' is a real negative, not the correction phrase 'not that'."
   }
 ]

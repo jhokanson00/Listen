@@ -75,21 +75,31 @@ public enum Rewriter {
 
     /// Spoken numbered answers: each part is rewritten on its own (as Clean, so nothing is
     /// restructured) and numbered exactly as said, so answers stay with their numbers and
-    /// no item is split, merged or invented.
+    /// no item is split, merged or invented. In an email the spoken greeting and sign-off
+    /// go on their own lines around the list.
     private static func rewriteNumbered(_ numbered: Output.NumberedItems, style: Style,
                                         vocabulary: [String]) async -> Rewrite {
+        var numbered = numbered
+        var greeting: String?, signOff: String?
+        if style == .email { (greeting, numbered, signOff) = Output.emailFrame(numbered) }
         var attempts: [Attempt] = []
         func part(_ text: String) async -> String {
             guard text.split(separator: " ").count > 1 else { return Output.sentenceCase(Output.basic(text)) }
             let attempt = await attemptRewrite(text, style: .clean)
             attempts.append(attempt.record)
-            return Output.sentenceCase(attempt.text ?? Output.basic(text))
+            guard let written = attempt.text else { return Output.sentenceCase(Output.basic(text)) }
+            // The model's casing stands ("npm install fails", "auth.swift"); only a sentence
+            // it left lowercase after a "?" or "." is capitalized ("…automatically? yes").
+            return Output.sentenceCase(written, capitalizingFirst: false)
         }
         let intro = numbered.intro.isEmpty ? "" : await part(numbered.intro)
         var items: [String] = []
         for item in numbered.items { items.append(await part(item)) }
-        let text = Output.numberedList(intro: intro, items: items)
-        return Rewrite(text: Output.applyVocabulary(vocabulary, to: text), attempts: attempts, skipped: nil)
+        var text = Output.numberedList(intro: intro, items: items)
+        if let greeting { text = "\(greeting)\n\n\(text)" }
+        if let signOff { text += "\n\n\(signOff)" }
+        return Rewrite(text: Output.applyVocabulary(vocabulary, to: text), attempts: attempts,
+                       skipped: attempts.isEmpty ? "Every part one word" : nil)
     }
 
     private static func attemptRewrite(_ transcript: String, style: Style) async -> (text: String?, record: Attempt) {
