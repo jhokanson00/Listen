@@ -115,6 +115,7 @@ final class Dictation {
 
         hud.model.phase = .listening
         hud.model.style = style
+        hud.model.withClaude = false
         hud.model.appName = front.name
         hud.model.live = front.selection.map { _ in "Selected text will be attached" } ?? ""
         hud.model.level = 0
@@ -171,33 +172,92 @@ final class Dictation {
 
             hud.model.live = heard
             let heardAt = Date()
-            let rewrite = await Rewriter.rewrite(heard, style: style, vocabulary: Settings.vocabulary)
+            let draft = await write(heard)
             let rewroteAt = Date()
-            var written = rewrite.text
+            var written = draft.text
+            // The selection goes after the prompt verbatim; it is never sent to Claude.
             if style.attachesSelection { written = Output.attach(selection: front.selection, to: written) }
+            if !draft.suggestions.isEmpty { written += "\n\n" + ClaudeRewriter.suggestionsBlock(draft.suggestions) }
             history.insert(Entry(date: Date(), heard: heard, written: written, style: style), at: 0)
             history = Array(history.prefix(20))
 
             if Settings.keepTestLog {
                 TestLog.append(TestLog.Record(
                     date: Date(), app: front.bundleID, style: style, heard: heard, written: written,
-                    attempts: rewrite.attempts, skipped: rewrite.skipped,
+                    attempts: draft.attempts, skipped: draft.skipped,
                     selectionAttached: style.attachesSelection && front.selection != nil,
                     screenTerms: await screenHints?.value ?? [],
                     recordingSeconds: stoppedAt.timeIntervalSince(pressedAt),
                     transcribeSeconds: heardAt.timeIntervalSince(stoppedAt),
                     rewriteSeconds: rewroteAt.timeIntervalSince(heardAt),
-                    media: media.lastDecision))
+                    media: media.lastDecision,
+                    engine: draft.engine,
+                    claudeSeconds: draft.claude?.seconds,
+                    claudeFallback: draft.claude?.failure?.reason,
+                    claudeReply: draft.claude?.reply,
+                    suggestions: draft.suggestions))
             }
 
             let pasted = await Paster.paste(spaced(written), into: front.app)
             reset()
-            if pasted {
-                hud.hide()
-            } else {
+            if !pasted {
                 Settings.askForAccessibilityOnce()
                 hud.notice("Copied. Press ⌘V to paste. Allow Listen in Accessibility settings and it will paste for you.", for: .seconds(6))
+            } else if let notice = Self.notice(for: draft.claude?.failure) {
+                hud.notice(notice, for: .seconds(5))
+            } else {
+                hud.hide()
             }
+        }
+    }
+
+    /// The text to paste, and how it was made.
+    private struct Draft {
+        var text: String
+        var suggestions: [String] = []
+        /// The on-device attempts, when the on-device rewrite was used.
+        var attempts: [Attempt] = []
+        var skipped: String?
+        /// The request to Claude, when one was made.
+        var claude: ClaudeAttempt?
+
+        var engine: String {
+            guard let claude, claude.failure == nil else { return "on-device" }
+            return "claude:\(claude.model.rawValue)"
+        }
+    }
+
+    /// Prompt style goes to Claude when Use Claude for Prompts is on and a key is saved.
+    /// Every other style, a single word, and any Claude failure use the on-device rewrite.
+    private func write(_ heard: String) async -> Draft {
+        let vocabulary = Settings.vocabulary
+        guard style == .prompt, Settings.useClaude, heard.split(separator: " ").count > 1,
+              let key = Keychain.read() else {
+            let rewrite = await Rewriter.rewrite(heard, style: style, vocabulary: vocabulary)
+            return Draft(text: rewrite.text, attempts: rewrite.attempts, skipped: rewrite.skipped)
+        }
+        hud.model.withClaude = true
+        // The on-device rewrite runs alongside, so when Claude fails or is slow its text is
+        // ready and the fallback costs no extra wait. It's dropped when Claude succeeds.
+        let onDevice = Task { await Rewriter.rewrite(heard, style: .prompt, vocabulary: vocabulary) }
+        let claude = await ClaudeRewriter.rewrite(heard, key: key, model: Settings.claudeModel,
+                                                  suggestContext: Settings.claudeSuggestContext,
+                                                  vocabulary: vocabulary)
+        if case .success(let reply) = claude.result {
+            onDevice.cancel()
+            return Draft(text: reply.message, suggestions: reply.suggestions, claude: claude)
+        }
+        let rewrite = await onDevice.value
+        return Draft(text: rewrite.text, attempts: rewrite.attempts, skipped: rewrite.skipped, claude: claude)
+    }
+
+    /// What to tell you when Claude couldn't be used for a reason that won't fix itself.
+    /// Busy, rate-limited, offline, slow or declined requests fall back silently.
+    private static func notice(for failure: ClaudeFailure?) -> String? {
+        switch failure {
+        case .rejectedKey?: "Claude rejected the API key. Check it under Claude… in the menu."
+        case .failed(let status, _)?: "Claude returned an error (HTTP \(status)), so it was written on this Mac."
+        default: nil
         }
     }
 

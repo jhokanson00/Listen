@@ -3,7 +3,7 @@ import ListenKit
 
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let dictation = Dictation()
     private let vocabularyWindow = VocabularyWindow()
+    private let claudeWindow = ClaudeSettingsWindow()
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -58,6 +59,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(styleMenu())
         menu.addItem(item("Vocabulary…", #selector(showVocabulary)))
+        let hasKey = Keychain.hasKey
+        let claude = item("Use Claude for Prompts", #selector(toggleUseClaude))
+        claude.state = Settings.useClaude && hasKey ? .on : .off
+        claude.isEnabled = hasKey
+        claude.toolTip = hasKey
+            ? "Sends the text of Prompt-style dictations to Anthropic for Claude to write the prompt. Audio and selected text stay on this Mac."
+            : "Save an Anthropic API key in Claude… first."
+        menu.addItem(claude)
+        menu.addItem(item("Claude…", #selector(showClaudeSettings)))
         let screen = item("Use Screen to Improve Hearing", #selector(toggleUseScreen))
         screen.state = Settings.useScreen ? .on : .off
         screen.toolTip = "Listens for unusual words shown in the front window on each display. Needs Accessibility. Nothing is kept."
@@ -133,6 +143,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return parent
     }
 
+    /// The menu enables items itself (autoenablesItems) and would turn back on an item set
+    /// to disabled above, such as Use Claude for Prompts with no key saved. Keep what
+    /// menuNeedsUpdate decided.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { menuItem.isEnabled }
+
     private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
@@ -152,6 +167,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showVocabulary() { vocabularyWindow.show() }
+
+    @objc private func showClaudeSettings() { claudeWindow.show() }
+
+    @objc private func toggleUseClaude() { Settings.useClaude.toggle() }
 
     @objc private func pasteEntry(_ sender: NSMenuItem) {
         guard dictation.history.indices.contains(sender.tag) else { return }

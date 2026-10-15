@@ -22,6 +22,16 @@ enum TestLog {
         let rewriteSeconds: Double
         /// What Pause Music While Listening saw and did.
         let media: String
+        /// What wrote the text: "claude:<model>" or "on-device".
+        let engine: String
+        /// How long Claude took, when it was asked (Use Claude for Prompts).
+        let claudeSeconds: Double?
+        /// Why Claude's text wasn't used, when it was asked.
+        let claudeFallback: String?
+        /// Claude's reply before the checks. Never the API key, which stays in the Keychain.
+        let claudeReply: String?
+        /// Questions for missing context pasted below the prompt.
+        let suggestions: [String]
     }
 
     static var url: URL {
