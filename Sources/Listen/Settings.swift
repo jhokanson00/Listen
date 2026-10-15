@@ -37,12 +37,6 @@ enum Settings {
         set { defaults.set(newValue, forKey: "pauseMedia") }
     }
 
-    /// How to silence the output when media can't be paused. See Silencer.
-    static var muteMethod: Silencer.Method {
-        get { defaults.string(forKey: "muteMethod").flatMap(Silencer.Method.init(rawValue:)) ?? .processes }
-        set { defaults.set(newValue.rawValue, forKey: "muteMethod") }
-    }
-
     /// Off by default. See TestLog.
     static var keepTestLog: Bool {
         get { defaults.bool(forKey: "keepTestLog") }

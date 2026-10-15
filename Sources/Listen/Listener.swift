@@ -77,6 +77,10 @@ final class Listener: @unchecked Sendable {
     /// Starts the microphone at once so no words are lost while the engine warms up.
     /// `hints` are extra words to listen for (from the screen), awaited only after the
     /// microphone is already running.
+    ///
+    /// Stops early with CancellationError if its task is cancelled (Esc), so the next
+    /// dictation, which waits for this one to be torn down, can open the microphone sooner.
+    /// The caller then calls cancel().
     func start(vocabulary: [String], hints: Task<[String], Never>? = nil) async throws {
         guard Self.microphoneAllowed else { throw ListenerError.microphoneDenied }
         let locale = try await resolvedLocale()
@@ -85,10 +89,12 @@ final class Listener: @unchecked Sendable {
             format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
         }
         guard let format else { throw ListenerError.noAudioFormat }
+        try Task.checkCancellation()
 
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
         input = continuation
         try startMicrophone(into: continuation, as: format)
+        try Task.checkCancellation()
 
         let report = onPartial
         results = Task {
@@ -108,12 +114,16 @@ final class Listener: @unchecked Sendable {
         self.analyzer = analyzer
         var seen = Set<String>()
         let words = (vocabulary + (await hints?.value ?? [])).filter { seen.insert($0.lowercased()).inserted }
+        try Task.checkCancellation()
         if !words.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = Array(words.prefix(150))
             try await analyzer.setContext(context)
+            try Task.checkCancellation()
         }
+        // Loading the model is the slow part when it isn't in memory yet.
         try await analyzer.prepareToAnalyze(in: format)
+        try Task.checkCancellation()
         try await analyzer.start(inputSequence: stream)
     }
 

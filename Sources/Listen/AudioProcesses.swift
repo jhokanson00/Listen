@@ -24,20 +24,6 @@ enum AudioProcesses {
         }
     }
 
-    /// Listen's own process object, so taps can leave it out.
-    static func ownObject() -> AudioObjectID? {
-        var pid = ProcessInfo.processInfo.processIdentifier
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var object = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
-                                         UInt32(MemoryLayout<pid_t>.size), &pid, &size, &object) == noErr,
-              object != kAudioObjectUnknown else { return nil }
-        return object
-    }
-
     static func defaultOutputDevice() -> AudioObjectID? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                  mScope: kAudioObjectPropertyScopeGlobal,

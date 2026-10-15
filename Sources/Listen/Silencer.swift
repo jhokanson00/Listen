@@ -6,24 +6,10 @@ import Foundation
 /// volume, a tap needs no hardware control (a Focusrite Scarlett has none), and macOS
 /// removes it if Listen quits or crashes, so it can't leave the Mac muted.
 ///
-/// Three ways to build the tap, because which one silences audio that another app replays
-/// (SoloVolume replays everything through its own tap) has to be tried on the Mac:
-/// - processes: every process playing to the default output, except Listen.
-/// - everything: a global tap of all processes except Listen.
-/// - device: the same global tap, limited to the default output device.
+/// It mutes every process playing to the default output, except Listen. That includes an
+/// app that replays the others' sound to the same output, such as SoloVolume (tried on a
+/// Mac with a Scarlett and SoloVolume: the music went silent).
 final class Silencer: @unchecked Sendable {
-    enum Method: String, CaseIterable, Sendable {
-        case processes, everything, device
-
-        var title: String {
-            switch self {
-            case .processes: "A (apps playing to this output)"
-            case .everything: "B (all apps)"
-            case .device: "C (all apps on this output)"
-            }
-        }
-    }
-
     /// Why the tap couldn't be started, if it couldn't.
     private(set) var failure: String?
     private var tapID = AudioObjectID(kAudioObjectUnknown)
@@ -33,24 +19,13 @@ final class Silencer: @unchecked Sendable {
 
     /// Starts silencing. Blocks while Core Audio sets up the tap, so call it off the main
     /// thread (see `start`).
-    private init(_ method: Method) {
+    private init() {
         guard let output = AudioProcesses.defaultOutputDevice(), let outputUID = AudioProcesses.uid(of: output) else {
             failure = "no output device"; return
         }
-        let me = AudioProcesses.ownObject()
-        let tap: CATapDescription
-        switch method {
-        case .processes:
-            let targets = AudioProcesses.playing().filter { $0.outputDevices.isEmpty || $0.outputDevices.contains(output) }
-            guard !targets.isEmpty else { failure = "nothing playing"; return }
-            tap = CATapDescription(stereoMixdownOfProcesses: targets.map(\.object))
-        case .everything:
-            tap = CATapDescription(stereoGlobalTapButExcludeProcesses: me.map { [$0] } ?? [])
-        case .device:
-            tap = CATapDescription(stereoGlobalTapButExcludeProcesses: me.map { [$0] } ?? [])
-            tap.deviceUID = outputUID
-            tap.stream = 0
-        }
+        let targets = AudioProcesses.playing().filter { $0.outputDevices.isEmpty || $0.outputDevices.contains(output) }
+        guard !targets.isEmpty else { failure = "nothing playing"; return }
+        let tap = CATapDescription(stereoMixdownOfProcesses: targets.map(\.object))
         tap.uuid = UUID()
         tap.isPrivate = true
         tap.muteBehavior = .muted
@@ -81,11 +56,11 @@ final class Silencer: @unchecked Sendable {
     /// Builds the tap on a background thread, waiting at most `timeout`. Returns the
     /// silencer (check `failure`), or nil if Core Audio didn't answer in time; a tap that
     /// finishes starting after that is torn down straight away.
-    static func start(_ method: Method, timeout: Duration = .seconds(2)) async -> Silencer? {
+    static func start(timeout: Duration = .seconds(2)) async -> Silencer? {
         await withCheckedContinuation { continuation in
             let state = StartState()
             DispatchQueue.global(qos: .userInitiated).async {
-                let silencer = Silencer(method)
+                let silencer = Silencer()
                 if !state.finish(with: silencer, continuation) { silencer.stop() }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(timeout.components.seconds * 1000))) {
