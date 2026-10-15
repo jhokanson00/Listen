@@ -40,8 +40,11 @@ public enum Output {
         // model answered the request instead of rewriting it.
         let spoken = wordCount(transcript), written = wordCount(text)
         if spoken >= 3, written > spoken * 3 + 40 { return nil }
-        // A question that comes back without a question mark was answered, not edited.
-        if transcript.contains("?"), !text.contains("?") { return nil }
+        // A question that comes back without a question mark was answered, not edited;
+        // a question mark that wasn't spoken means a statement was turned into a question.
+        if transcript.contains("?") != text.contains("?") { return nil }
+        // Much shorter means points were dropped, not just fillers.
+        if spoken >= 12, Double(written) < Double(spoken) * 0.4 { return nil }
         return text
     }
 
@@ -49,11 +52,17 @@ public enum Output {
     /// sometimes echoes its own instructions ("- No filler words") as requirements.
     static func dropInventedBullets(_ text: String, transcript: String) -> String {
         let spoken = Set(words(transcript))
-        let lines = text.components(separatedBy: "\n").filter { line in
+        func isBullet(_ line: String) -> Bool {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix("- ") || trimmed.hasPrefix("• ") || trimmed.hasPrefix("* ") else { return true }
-            let said = words(trimmed)
-            guard !said.isEmpty else { return false }
+            return trimmed.hasPrefix("- ") || trimmed.hasPrefix("• ") || trimmed.hasPrefix("* ")
+        }
+        let all = text.components(separatedBy: "\n")
+        // Bullets that only repeat what the opening sentences already say add nothing.
+        let body = Set(words(all.filter { !isBullet($0) }.joined(separator: " ")))
+        let lines = all.filter { line in
+            guard isBullet(line) else { return true }
+            let said = words(line)
+            guard !said.isEmpty, !said.allSatisfy(body.contains) else { return false }
             return Double(said.filter(spoken.contains).count) / Double(said.count) >= 0.5
         }
         return lines.map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
@@ -61,10 +70,17 @@ public enum Output {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Lowercased words of three or more letters, for comparing what was said and written.
+    /// Lowercased stems of words of three or more letters, for comparing what was said and
+    /// written ("use", "uses" and "using" all become "us").
     private static func words(_ text: String) -> [String] {
         text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
             .map(String.init).filter { $0.count >= 3 }
+            .map { word in
+                for suffix in ["ing", "ed", "es", "s", "e"] where word.hasSuffix(suffix) && word.count - suffix.count >= 2 {
+                    return String(word.dropLast(suffix.count))
+                }
+                return word
+            }
     }
 
     /// The transcript with only light, safe fixes, used when no model is available.

@@ -19,30 +19,31 @@ enum Rewriter {
         }
     }
 
-    /// The text to paste. Falls back to the transcript whenever the model is missing,
-    /// fails, or returns something that isn't a rewrite: you never lose what you said.
+    /// The text to paste. A styled rewrite that changes what you meant is retried as
+    /// Clean, and if that fails too the transcript is used: you never lose what you said.
     static func rewrite(_ transcript: String, style: Style, vocabulary: [String]) async -> String {
-        Output.applyVocabulary(vocabulary, to: await rewrite(transcript, style: style))
+        var text = Output.basic(transcript)
+        if unavailableReason == nil, transcript.split(separator: " ").count > 1 {
+            for attempt in style == .clean ? [style] : [style, .clean] {
+                if let written = await attemptRewrite(transcript, style: attempt) {
+                    text = written
+                    break
+                }
+            }
+        }
+        return Output.applyVocabulary(vocabulary, to: text)
     }
 
-    private static func rewrite(_ transcript: String, style: Style) async -> String {
-        guard let instructions = Instructions.forStyle(style),
-              unavailableReason == nil,
-              transcript.split(separator: " ").count > 1
-        else { return Output.basic(transcript) }
-
+    private static func attemptRewrite(_ transcript: String, style: Style) async -> String? {
+        guard let instructions = Instructions.forStyle(style) else { return nil }
         // Permissive guardrails: this is a rewrite of the user's own words, which the
         // default guardrails sometimes refuse for harmless text.
         let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
         let session = LanguageModelSession(model: model, instructions: instructions)
-        do {
-            let reply = try await session.respond(
-                to: Instructions.wrap(transcript),
-                options: GenerationOptions(sampling: .greedy))
-            return Output.tidy(reply.content, transcript: transcript) ?? Output.basic(transcript)
-        } catch {
-            return Output.basic(transcript)
-        }
+        let reply = try? await session.respond(
+            to: Instructions.wrap(transcript),
+            options: GenerationOptions(sampling: .greedy))
+        return reply.flatMap { Output.tidy($0.content, transcript: transcript) }
     }
 
     /// Loads the model ahead of the first dictation so the first one is fast.

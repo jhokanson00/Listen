@@ -15,6 +15,9 @@ public enum Instructions {
         "scratch that"), keep only the corrected version and drop what it replaced.
         - Fix punctuation, capitalization and obvious mis-heard words.
         - Keep the meaning, facts, names, numbers and technical terms exactly. Add nothing.
+        - Keep every point the speaker made, including thinking out loud and how they \
+        concluded ("but I don't think so", "I checked and it's fine"). Never turn a \
+        statement into a question, or a question into a statement.
         - Reply with the edited text only: no preamble, quotes, tags or notes.
         """
 
@@ -40,6 +43,10 @@ public enum Instructions {
         - Don't change the layout.
         <transcript>add a dark mode toggle to the menu</transcript>
         Add a dark mode toggle to the menu.
+        <transcript>so I'm trying out this new tool um I want to see how it works I was \
+        going to ask about the tests but I think they're fine actually</transcript>
+        I'm trying out this new tool and want to see how it works. I was going to ask \
+        about the tests, but I think they're fine.
         """
 
     /// The vocabulary isn't given to the model: it treats a word list as requirements.
@@ -84,13 +91,15 @@ public enum Instructions {
         case .prompt:
             specific = """
                 The speaker is talking to an AI assistant or coding agent. Turn what they \
-                said into a clear prompt from them to the assistant: "I" is the speaker, \
+                said into a clear prompt from them to the assistant, keeping everything \
+                they said that matters: "I" is the speaker, \
                 "you" is the assistant, and requests are direct ("Fix…", "Add…", \
                 "Explain…"). Put what they want first. If they gave several details or \
                 constraints that aren't already in that first part, list them after as \
                 short "- " bullets; never repeat a detail. Keep every specific \
                 detail (file names, errors, numbers), and never add details they didn't \
-                say. A short request stays one sentence. \
+                say. A short request stays one sentence. If there is no clear request, \
+                just edit what they said, as in the last example. \
                 A question stays a question.
 
                 \(promptExamples)
