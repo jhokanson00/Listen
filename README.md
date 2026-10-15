@@ -128,13 +128,24 @@ model fails or returns something that isn't a rewrite of what you said, Listen p
 transcript instead, with the first letter capitalized. You never lose what you said. The
 menu says why the model isn't being used. Single-word dictations are pasted as heard.
 
+The model sometimes returns a good rewrite that leaves out a whole sentence you said,
+most often a closing question like "What do you think?". Then Listen puts the dropped
+sentences back from what you said, lightly cleaned, where you said them (before a
+sign-off like "Best,"), checks the result again, and pastes it. It never does this when
+the rewrite changed what you meant (a flipped "not", a name you didn't say, a question
+turned into a statement, an answer instead of a rewrite), or when a dropped sentence came
+before a correction ("sorry, I mean…", "scratch that"), since you may have taken it back.
+A styled rewrite like that is tried again as Clean, and if that fails too, Listen pastes
+the transcript.
+
 ### Test Log
 
 **Test Log → Keep Test Log** (off by default) saves each dictation to
 `~/Library/Application Support/Listen/test-log.jsonl`, readable only by you: the app you
-were in, the style, what was heard, every rewrite attempt and why it was accepted or
-rejected, what was pasted, the screen words used, and timings. It's for tuning Listen:
-`swift run -c release ListenEval --log` replays it against the current instructions.
+were in, the style, what was heard, every rewrite attempt and why it was accepted,
+repaired or rejected, what was pasted, the screen words used, and timings. It's for
+tuning Listen: `swift run -c release ListenEval --log` replays it against the current
+instructions.
 **Delete Test Log** removes the file. Nothing else is written to disk.
 
 **Open at Login** is in the menu.

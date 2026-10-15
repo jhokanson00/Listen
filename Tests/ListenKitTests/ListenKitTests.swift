@@ -599,6 +599,66 @@ import Testing
         #expect(Output.tidy("Mind the cost, ship it.", transcript: "Never mind the cost, ship it.") == nil)
     }
 
+    @Test func neverMindBeforeANounCorrectsNothing() {
+        // "Never mind the cost" takes nothing back, so the number and word checks stay on.
+        #expect(Output.tidy("We need 6 servers, never mind the cost.", transcript: "We need 5 servers, never mind the cost.") == nil)
+        #expect(Output.tidy("We need servers for the launch, never mind the cost.",
+                            transcript: "We need servers for the launch, the staging cluster and the backups, never mind the cost.") == nil)
+        #expect(Output.tidy("We need 5 servers, never mind the cost.", transcript: "We need 5 servers, never mind the cost.") != nil)
+        #expect(!Output.saysCorrection("We need 5 servers, never mind the cost."))
+        #expect(Output.saysCorrection("Never mind, don't send it."))
+        #expect(Output.saysCorrection("Send it. Nevermind."))
+        // Whole words only.
+        #expect(!Output.saysCorrection("I sold the piano, then the car."))
+        #expect(Output.saysCorrection("No, I don't think so."))
+        #expect(Output.saysCorrection("Send it to Tom, I meant Sarah."))
+    }
+
+    @Test func doQuestionCutOffAfterItsDeterminerDoesNotCrash() {
+        // A clause that stops after "all the" has no subject: it used to read past the end.
+        #expect(Output.tidy("Can you do all the checks before Friday?",
+                            transcript: "I want you to, do all the, you know, checks before Friday") == nil)
+        #expect(!Output.questionsAlign("Have any of the builds failed? Do both your reports pass?",
+                                       with: "I wonder, have any of the, um. Do both your, uh."))
+        #expect(Output.questionsAlign("Do both your reports pass?", with: "So, do both your, uh, reports pass."))
+    }
+
+    @Test func barePausedWordsAreNotCorrections() {
+        // "No" or "wait" without a pause after it corrects nothing.
+        #expect(Output.tidy("Yes, no worries, I'll do it.", transcript: "Yes, no problem, I'll do it.") != nil)
+        #expect(Output.keepsReplacements("Yes, everything's fine on my side.", transcript: "Yes, no issues on my side."))
+        #expect(Output.keepsReplacements("Deploy it once the pipeline is green.",
+                                         transcript: "Deploy it, wait for the pipeline to go green."))
+        // After only "I mean" or "sorry", a clause with its own subject may be reworded.
+        #expect(Output.tidy("It's good; it functions well.", transcript: "It's good, I mean, it works well.") != nil)
+        #expect(Output.keepsReplacements("I'll be late, the bus broke down.", transcript: "I'll be late, sorry, I missed the train."))
+        // Still corrections: "no" before a pause, and a value after "sorry" or "I mean".
+        #expect(Output.tidy("Turn the alerts on.", transcript: "Turn the alerts on, no, off.") == nil)
+        #expect(Output.tidy("Turn the alerts on.", transcript: "Turn the alerts on, no wait, off.") == nil)
+        #expect(Output.tidy("Set the limit to 50.", transcript: "Set the limit to 50, sorry, 60.") == nil)
+        #expect(Output.tidy("Let's use Postgres.", transcript: "Let's use Postgres, I mean MySQL.") == nil)
+        #expect(Output.tidy("The meeting is Tuesday.", transcript: "The meeting is Tuesday, no, it's Wednesday.") == nil)
+    }
+
+    @Test func decimalReplacementsAreValues() {
+        let said = "The budget is one million, no, one point five million."
+        #expect(Output.tidy("The budget is 1.5 million.", transcript: said) != nil)
+        #expect(Output.tidy("The budget is $1.5M.", transcript: said) != nil)
+        #expect(Output.tidy("The budget is $1,500,000.", transcript: said) != nil)
+        #expect(Output.tidy("The budget is 1 million.", transcript: said) == nil)
+        #expect(Output.tidy("The budget is 1.5.", transcript: said) == nil)
+        #expect(Output.tidy("Set it to 2.75.", transcript: "Set it to two point five, no, two point seven five.") != nil)
+        #expect(Output.tidy("Set it to 2.5.", transcript: "Set it to two point five, no, two point seven five.") == nil)
+        #expect(Output.spokenNumber(["one", "point", "five", "million"])?.value == 1_500_000)
+        #expect(Output.spokenNumber(["one", "point", "five", "million"])?.decimal == "15")
+        #expect(Output.spokenNumber(["two", "point", "seven", "five"])?.value == 2.75)
+        // "One point" is a point, not a decimal.
+        #expect(Output.spokenNumber(["one", "point"])?.value == 1)
+        // A run no one says stops rather than overflowing.
+        #expect(Output.spokenNumber(ArraySlice(Array(repeating: "hundred", count: 20) + ["billion"])) != nil)
+        #expect(Output.tidy("Order 5.", transcript: "Order 4, no, nine hundred hundred hundred hundred hundred hundred hundred hundred billion point nine nine billion.") == nil)
+    }
+
     @Test func shortDottedAbbreviationsDontEndSentences() {
         #expect(Output.sentenceCase("her M.Sc. thesis is long") == "Her M.Sc. thesis is long")
         #expect(Output.sentenceCase("she has a B.Sc. from Leeds") == "She has a B.Sc. from Leeds")
@@ -709,8 +769,50 @@ import Testing
         // dropped "I don't know." would pass with two sentences still missing.
         let said = cleaned("Is having the ICF credential in general settings the right place for it. I feel like, um, this is Yeah, I mean, maybe it is. I don't know. Just curious what you think.")
         #expect(repaired("Is having the ICF credential in general settings the right place for it?", said: said) == nil)
-        // A correction elsewhere doesn't stop a question that wasn't corrected.
+        // A correction can't take back what was said after it.
         #expect(repaired("The budget is 15,000.", said: "The budget is 50,000. Sorry, I mean 15,000. Can you update the sheet?")
             == "The budget is 15,000. Can you update the sheet?")
+    }
+
+    @Test func neverPutsBackWhatALaterCorrectionTookBack() {
+        // A correction a sentence or more later can take back what was said before it.
+        #expect(repaired("Book the venue. The budget is 15,000.",
+                         said: "The budget is 50,000. Book the venue. Sorry, I mean the budget is 15,000. Can you confirm?") == nil)
+        #expect(repaired("Include the Q3 numbers. Send it to Sarah instead.",
+                         said: "Send the report to Tom. Include the Q3 numbers. Actually, scratch that, send it to Sarah instead. What do you think?") == nil)
+        #expect(repaired("The team is ready. Ship Monday at 4.",
+                         said: "Let's ship Friday at 3. The team is ready. Actually no, scratch that, ship Monday at 4. What do you think?") == nil)
+    }
+
+    @Test func everyKeptQuestionStillAsks() {
+        // Putting back the closing question mustn't hide another question made a statement.
+        #expect(repaired("The cache is stale, so clear it before the release.",
+                         said: "Is the cache stale? Clear it before the release. Can you check?") == nil)
+        #expect(repaired("We can ship on Friday. The tests pass.",
+                         said: "Can we ship on Friday? The tests pass. What do you think?") == nil)
+        #expect(!Output.keepsQuestions("The cache is stale, so clear it before the release. Can you check?",
+                                       transcript: "Is the cache stale? Clear it before the release. Can you check?"))
+        // Kept as a question, or as an indirect one.
+        #expect(repaired("Can we ship on Friday? The tests pass.",
+                         said: "Can we ship on Friday? The tests pass. Could you check the release notes for typos?")
+            == "Can we ship on Friday? The tests pass. Could you check the release notes for typos?")
+        #expect(repaired("I'm wondering if we're on track for the demo. The slides are done.",
+                         said: "I'm wondering, are we on track for the demo? The slides are done. Can you send me the final agenda?")
+            == "I'm wondering if we're on track for the demo. The slides are done. Can you send me the final agenda?")
+        // A question said in two parts may come back as a question and a statement.
+        #expect(Output.keepsQuestions("Can you check the logs? I think the disk is full.",
+                                      transcript: "Can you check the logs, I think the disk is full?"))
+    }
+
+    @Test func putsTrailingSentencesBeforeASignOff() {
+        #expect(repaired("Hi Tom,\n\nThe build is ready for review.\n\nBest,",
+                         said: "Hi Tom, the build is ready for review. What do you think?")
+            == "Hi Tom,\n\nThe build is ready for review. What do you think?\n\nBest,")
+        #expect(repaired("Hi Sarah,\n\nThe draft is in the shared folder.\n\nThanks,",
+                         said: "Hi Sarah, the draft is in the shared folder. Can you take a look today?")
+            == "Hi Sarah,\n\nThe draft is in the shared folder. Can you take a look today?\n\nThanks,")
+        #expect(repaired("Hi Tom,\n\nJacob here, the build is ready for review.\n\nCheers,\nJacob",
+                         said: "Hi Tom, Jacob here, the build is ready for review. What do you think?")
+            == "Hi Tom,\n\nJacob here, the build is ready for review. What do you think?\n\nCheers,\nJacob")
     }
 }

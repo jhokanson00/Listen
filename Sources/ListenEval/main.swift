@@ -198,7 +198,7 @@ func universalChecks(said: String, output: String, droppedNumbers: [String] = []
     }
     // A number the speaker corrected away ("50,000, sorry, I mean 15,000") may go. A number
     // said twice must be written twice, as the app counts them.
-    let corrected = Output.correctionCues.contains { said.lowercased().contains($0) }
+    let corrected = Output.saysCorrection(said)
     let missing = corrected ? [] : Set(Output.lostNumbers(said, in: output)).subtracting(droppedNumbers)
     if !missing.isEmpty { failures.append("numbers lost: \(missing.sorted().joined(separator: ", "))") }
     let saidQ = said.contains("?"), wroteQ = output.contains("?")
