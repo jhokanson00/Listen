@@ -11,6 +11,8 @@ prompts, you can switch that on with **your own Anthropic API key**, which stays
 keychain and goes only to Anthropic. Listen comes with no key, account, server or
 subscription of its own.
 
+<img src="docs/images/listen-in-claude.webp" width="860" alt="Listen in the Claude app. Top: the Listening pill over the prompt box, showing the words as they are heard. Bottom: the finished sentence pasted into the prompt box, with the misheard words corrected.">
+
 ## Using it
 
 - **Hold ⌥Space** to talk, and let go to paste.
