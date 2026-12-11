@@ -5,6 +5,12 @@ prompts. Hold a shortcut, talk, let go, and what you said is pasted into the app
 using, cleaned up by Apple's on-device model.
 It lives in the menu bar as a waveform; there's no Dock icon.
 
+**Bring your own AI, or none at all.** By default the rewrite runs on Apple's on-device
+model, on your Mac, with nothing sent anywhere. If you'd rather have Claude write your
+prompts, you can switch that on with **your own Anthropic API key**, which stays in your
+keychain and goes only to Anthropic. Listen comes with no key, account, server or
+subscription of its own.
+
 ## Using it
 
 - **Hold ⌥Space** to talk, and let go to paste.
@@ -220,14 +226,25 @@ instructions.
 
 **Open at Login** is in the menu.
 
+### Updates
+
+Listen checks once a day for a new version and, when there is one, shows a small window
+without taking focus from what you're doing. **Check for Updates…** in the menu checks
+now. Updates are installed only if they're signed with Listen's own update key (see
+Security).
+
 ## Requirements
 
 - macOS 26 or later.
-- An Apple silicon Mac with Apple Intelligence turned on, for the rewrite. Without it,
-  Listen still transcribes and pastes what you said.
+- For the rewrite, one of:
+  - **Apple's on-device model (the default):** an Apple silicon Mac with Apple
+    Intelligence turned on. Nothing is sent anywhere.
+  - **Claude (optional, for Prompt style):** your own Anthropic API key, from your own
+    Anthropic account, billed to you by Anthropic. Listen doesn't supply one.
+
+  Without either, Listen still transcribes and pastes what you said.
 - A language supported by Apple's on-device transcription. If yours isn't, Listen uses
   US English.
-- For the optional Use Claude for Prompts only: an Anthropic API key.
 
 ## Building from source
 
@@ -245,8 +262,9 @@ downloads it the first time Listen starts.
 ## Privacy
 
 Everything happens on your Mac unless you use Claude: Use Claude for Prompts (off by
-default), or Check Key in the Claude window (see Network). Listen has no accounts,
-analytics or tracking.
+default), or Check Key in the Claude window (see Network). The only other request is the
+daily update check. Listen has no accounts, analytics or tracking, and ships with no API
+key: Claude runs only on a key you bring.
 
 - **Audio** goes straight from the microphone to Apple's on-device speech engine
   (SpeechAnalyzer). It is never recorded to a file, stored or sent anywhere.
@@ -272,8 +290,16 @@ analytics or tracking.
 
 ### Network
 
-Listen itself makes no network requests unless you use Claude. Then it makes only these,
-over HTTPS to `api.anthropic.com`:
+Listen makes these network requests, and no others.
+
+**The update check (Sparkle).** Once a day, and when you choose **Check for Updates…**:
+`GET https://github.com/jhokanson00/Listen/releases/latest/download/appcast.xml`, the
+signed list of releases, from GitHub. Like any web request it carries your IP address
+and Sparkle's user agent (Listen's version and macOS's); Listen sends no system profile
+and nothing about you or your dictations. If there's an update and you choose to
+install it, the `.dmg` is downloaded from the same GitHub release.
+
+**Claude, only if you use it,** over HTTPS to `api.anthropic.com`, with your own key:
 
 - **Each Prompt-style dictation of more than one word, only while Use Claude for Prompts
   is on:** `POST /v1/messages` with the
@@ -373,15 +399,34 @@ paste, so the text stays on the clipboard for you.
   It never goes into UserDefaults, the Test Log or the system log, the Claude window never
   shows it again, and it's sent only to `api.anthropic.com` over HTTPS, in the
   `x-api-key` header.
-- **No third-party dependencies.** Only Apple's public frameworks.
+- **No API key inside.** Listen carries no API key, proxy or server of its own: Claude is
+  reached only at `api.anthropic.com`, only with the key you saved. Every build runs
+  `scripts/check-no-keys.sh`, which fails if the app contains anything shaped like an
+  Anthropic, OpenAI, AWS, GitHub, Google, Slack or Stripe key or a private key, or if
+  Listen's program names a web address outside a short allowed list.
+- **One dependency, pinned.** [Sparkle](https://sparkle-project.org), for updates,
+  pinned to exactly 2.10.0; SwiftPM checks its binary against the checksum in Sparkle's
+  package. Everything else is Apple's public frameworks.
 
 ### Releases
 
-There are no published releases yet; for now, build from source. When there are, each
-will be signed with Developer ID (team `DHGK36B2V9`), notarized by Apple and stapled,
-and Listen will check for updates with Sparkle, with signed updates.
+Each release is built for Apple silicon and Intel, signed with Developer ID (team
+`DHGK36B2V9`) with the hardened runtime, notarized by Apple and stapled, both the app and
+the `.dmg`. Releases are built only from a clean, pushed `main` with the
+Mac Release Kit, whose checks run on the app inside the
+`.dmg` before anything is published (signature, team, entitlements, no URL scheme or
+scripting, libraries only from macOS and the app, both architectures, the minimum macOS,
+the update settings, the stapled ticket, Gatekeeper and the version).
 
-For future releases, to check a download:
+**Updates** come through Sparkle, from the `appcast.xml` attached to the latest GitHub
+release. The feed and every update are signed with Listen's own EdDSA key; the app
+carries only the public half (`SUPublicEDKey`, also in `scripts/sparkle-public-key.txt`)
+and refuses an unsigned feed or an update that doesn't match it, checked before it's
+unpacked. The private half never leaves the release Mac's keychain and is not on GitHub.
+Sparkle's XPC services aren't included, since Listen isn't sandboxed. Release tags are
+protected from being moved or deleted.
+
+To check a download:
 
 ```bash
 spctl -a -vvv -t install /Applications/Listen.app

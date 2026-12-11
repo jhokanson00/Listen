@@ -15,20 +15,30 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Listen hears you only while you hold its shortcut, and turns your speech into text on this Mac.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>To pause music only when you can actually hear it, Listen checks how loud media apps are for a split second when you start talking. It keeps and sends nothing.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Jacob Hokanson. MIT License.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Listen hears you only while you hold its shortcut, and turns your speech into text on this Mac.</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/jhokanson00/Listen/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>ApPAIKyyhbyk8F+kVQDowfJYkxtNIzO1j+OY23hRmGE=</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

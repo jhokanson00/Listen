@@ -5,6 +5,10 @@ let package = Package(
     name: "Listen",
     // SpeechAnalyzer (transcription) and FoundationModels (rewriting) are both macOS 26+.
     platforms: [.macOS(.v26)],
+    dependencies: [
+        // Updates. Pinned to an exact version; SwiftPM checks the binary's checksum.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
+    ],
     targets: [
         // Styles, instructions, the on-device rewrite and the checks on its output. Shared
         // by the app and the eval tool; the unit tests cover the parts that need no model.
@@ -14,7 +18,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Listen",
-            dependencies: ["ListenKit"],
+            dependencies: ["ListenKit", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/Listen",
             linkerSettings: [
                 // Embed Info.plist in the binary so the microphone usage string exists even
@@ -25,6 +29,9 @@ let package = Package(
                     "-Xlinker", "__TEXT",
                     "-Xlinker", "__info_plist",
                     "-Xlinker", "\(Context.packageDirectory)/Resources/Info.plist",
+                    // Sparkle.framework is copied into Contents/Frameworks by build-app.sh.
+                    "-Xlinker", "-rpath",
+                    "-Xlinker", "@executable_path/../Frameworks",
                 ])
             ]
         ),

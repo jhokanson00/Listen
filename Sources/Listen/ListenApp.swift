@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // Read the API key now, in the background, so the first prompt doesn't wait for the
         // keychain (or for its prompt, if macOS shows one).
         if Settings.useClaude { Keychain.cache.load() }
+        Updates.start()
     }
 
     private func updateIcon() {
@@ -106,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let login = item("Open at Login", #selector(toggleLaunchAtLogin))
         login.state = Settings.launchAtLogin ? .on : .off
         menu.addItem(login)
+        menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
         menu.addItem(item("Quit Listen", #selector(quit), key: "q"))
     }
 
@@ -241,6 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func clearTestLog() { TestLog.clear() }
 
     @objc private func toggleLaunchAtLogin() { Settings.launchAtLogin.toggle() }
+
+    @objc private func checkForUpdates() { Updates.checkForUpdates() }
 
     @objc private func quit() { NSApp.terminate(nil) }
 }
