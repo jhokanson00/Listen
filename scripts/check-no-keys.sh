@@ -41,7 +41,14 @@ done < <(find "$APP" -type f -print0)
 
 MAIN="$APP/Contents/MacOS/Listen"
 if [ -f "$MAIN" ]; then
-  hosts="$(grep -a -o -E 'https?://[A-Za-z0-9.-]+' "$MAIN" | sed -E 's#^https?://##' | sort -u || true)"
+  # Read the program without its code signature: a Developer ID signature carries
+  # Apple's certificates, which name Apple's own certificate servers (crl.apple.com,
+  # ocsp.apple.com). Those aren't Listen's; addresses in Listen's code still count.
+  unsigned="$(mktemp)"
+  trap 'rm -f "$unsigned"' EXIT
+  cp "$MAIN" "$unsigned"
+  codesign --remove-signature "$unsigned" 2>/dev/null || true
+  hosts="$(grep -a -o -E 'https?://[A-Za-z0-9.-]+' "$unsigned" | sed -E 's#^https?://##' | sort -u || true)"
   while IFS= read -r host; do
     [ -n "$host" ] || continue
     ok=0
